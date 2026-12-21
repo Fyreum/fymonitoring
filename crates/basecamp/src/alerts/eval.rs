@@ -1153,6 +1153,34 @@ mod tests {
     }
 
     #[test]
+    fn recreated_rule_gets_fresh_id_and_state() {
+        let mut w = World::new();
+        let scout = w.scout(&[]);
+        let old = w.rule(Metric::Cpu, 50.0, 0, Scope::All);
+        w.cpu(scout, T0 - 30_000, &[60.0; 3]);
+        assert_eq!(kinds(&w.tick(T0)), [NoticeKind::Firing]);
+
+        // Löschen und gleich lautend neu anlegen, bevor die Auswertung wieder läuft.
+        store::delete_rule(&w.store.conn, old).unwrap();
+        let new = w.rule(Metric::Cpu, 50.0, 0, Scope::All);
+        assert_ne!(
+            new, old,
+            "IDs gelöschter Regeln werden nicht wiederverwendet"
+        );
+        w.cpu(scout, T0 + 5_000, &[60.0]);
+        let mut notices = kinds(&w.tick(T0 + 10_000));
+        notices.sort_by_key(|k| format!("{k:?}"));
+        assert_eq!(notices, [NoticeKind::Firing, NoticeKind::Resolved]);
+        let events = w.events();
+        let ended: Vec<_> = events.iter().filter(|e| e.ended_ms.is_some()).collect();
+        let active: Vec<_> = events.iter().filter(|e| e.ended_ms.is_none()).collect();
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].end_reason.as_deref(), Some("rule_deleted"));
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].rule_id, Some(new));
+    }
+
+    #[test]
     fn disk_per_mount_and_vanished_mounts() {
         let mut w = World::new();
         let scout = w.scout(&[]);

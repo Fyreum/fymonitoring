@@ -10,8 +10,10 @@ use crate::store::Result;
 
 /// Regeln, Kanäle und Verlauf, dazu sinnvolle Standardregeln.
 pub const SCHEMA: &str = "
+-- AUTOINCREMENT: IDs gelöschter Regeln kommen nie wieder. Sonst hielte die Auswertung eine neu
+-- angelegte, gleich lautende Regel für die gelöschte und führte deren Zustand fort.
 CREATE TABLE alert_rules (
-    id             INTEGER PRIMARY KEY,
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
     name           TEXT NOT NULL,
     -- cpu | mem | swap | disk | load | offline | error
     metric         TEXT NOT NULL,

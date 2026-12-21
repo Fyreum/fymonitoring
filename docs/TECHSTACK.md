@@ -302,13 +302,20 @@ rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rus
 - [x] Scout: Collector (`/proc`), SQLite-Puffer, HTTPS-Server mit mTLS, `trust`/`untrust`/`basecamps`/`fingerprint`
 - [x] Installer per Einzeiler vom Basecamp (getestet im Container mit Stubs für systemd)
 - [x] Scout und Basecamp: Installer und systemd-Units unter echtem systemd getestet (Debian-12-Container)
-- [ ] Installation auf einem echten Server (VM/Hardware) testen
 - [x] Basecamp: Zertifikat, Scout-Verwaltung mit Pinning, Poller, Speicher, REST-API, eingebettete Web-UI
 - [x] Web-UI an die echte API angebunden (Demo-Daten als Fallback)
 - [x] Basecamp: Login mit Konten, Sitzungen, Einrichtungscode und CLI (`fybasecamp user`)
 - [x] Basecamp: systemd-Dienst mit Installer, Docker-Image, Release-Build für alle Architekturen
-- [ ] Basecamp: Rollups für lange Zeiträume, eingebautes TLS
+- [x] Basecamp: Rollups (Minute, zehn Minuten, Stunde) für Zeiträume bis ein Jahr
+- [x] Basecamp: eingebautes HTTPS (eigenes oder selbstsigniertes Zertifikat, Neuladen ohne Neustart)
 - [x] Web-UI: „Scout hinzufügen“-Dialog mit Install-Einzeiler und Verbindungsprüfung
 - [x] Web-UI: Scout-Detailseite (CPU, RAM/Swap, Load, Netz, Disks im Verlauf), Bearbeiten und Entfernen
-- [ ] CI: musl-Builds, Signieren, Releases mit Build-Nummern
-- [ ] Update-Mechanismus inkl. Rollback
+- [x] Web-UI: Scout-Verwaltung mit Filtern in der URL, Einstellungen mit Konten und Sitzungen
+- [x] Web-UI: installierbar als PWA
+- [x] Alarme: Regeln, Auswertung mit Hysterese, Benachrichtigungen (Webhook, ntfy, Discord, Slack, Gotify)
+- [x] Remote-Updates der Scouts: signierte Builds, Nur-Lesen-Sperre, automatischer Rollback, optional automatisch
+- [x] CI: Prüfungen bei jedem Push, Releases mit Build-Nummern per Tag (GitHub Actions)
+- [x] Integrationstest aller Funktionen unter echtem systemd (Update von b7, Migration, Rollups, Alarme, Scout-Update, HTTPS)
+- [ ] Installation auf einem echten Server (VM/Hardware) testen
+- [ ] CI-Workflow auf GitHub einmal laufen lassen (lokal nur mit actionlint geprüft)
+- [ ] Ideen: E-Mail-Benachrichtigungen (SMTP), Link zum Basecamp in Benachrichtigungen (öffentliche URL in der Config), Signaturprüfung schon bei der Erstinstallation eines Scouts
