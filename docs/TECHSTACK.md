@@ -123,14 +123,20 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
 - **Web-Server:** axum liefert die REST-API unter `/api/v1` und die per `rust-embed` eingebettete Web-UI (`web/dist`, SPA-Fallback auf `index.html`). Fehlt der Web-Build beim Kompilieren, zeigt `/` einen Hinweis statt der UI.
 - **Installer-Dateien** (ohne Login abrufbar, enthalten keine Geheimnisse): `/install.sh`, `/scout/config.toml` und `/scout/fyscout.service` sind einkompiliert, `/scout/<target>/fyscout` kommt aus `scout_dir` (Default `data_dir/scout`), damit Scout-Builds ohne neues Basecamp ausgetauscht werden können. Nur die drei bekannten Targets werden ausgeliefert.
 - **Login** (`crates/basecamp/src/auth.rs`): Konten in der Tabelle `users`, Passwörter als argon2id (Standardparameter, ~19 MiB; höchstens zwei Berechnungen parallel). Alle Konten sind gleichberechtigt.
-  - **Sitzungen:** 32 Zufallsbytes als Cookie `fy_session` (`HttpOnly`, `SameSite=Strict`, `Secure` sobald ein Proxy `X-Forwarded-Proto: https` setzt). Die Datenbank kennt nur den SHA-256 des Tokens. Ablauf nach 30 Tagen ohne Aktivität, die Verlängerung wird höchstens stündlich geschrieben. Passwortwechsel beendet alle anderen Sitzungen des Kontos.
+  - **Sitzungen:** 32 Zufallsbytes als Cookie `fy_session` (`HttpOnly`, `SameSite=Strict`; `Secure` mit eingebautem HTTPS immer, sonst sobald ein Proxy `X-Forwarded-Proto: https` setzt). Die Datenbank kennt nur den SHA-256 des Tokens. Ablauf nach 30 Tagen ohne Aktivität, die Verlängerung wird höchstens stündlich geschrieben. Passwortwechsel beendet alle anderen Sitzungen des Kontos.
   - **Sitzungsliste:** Jede Sitzung hat zusätzlich eine zufällige, nicht geheime `id` (8 Bytes hex), über die die Web-UI sie anzeigt und beendet; der Token-Hash verlässt die Datenbank nie. Gespeichert werden außerdem User-Agent (höchstens 512 Bytes) und IP beim Anmelden – hinter einem Proxy auf demselben Host (Verbindung von Loopback) der letzte Eintrag von `X-Forwarded-For`. Beides dient nur der Anzeige.
   - **Konten in der Web-UI** (Einstellungen): Konten anlegen, löschen und deren Passwort neu setzen. Anlegen und Passwort setzen verlangen das eigene Passwort (zählt als Fehlversuch wie beim Login), damit ein erbeutetes Sitzungs-Cookie allein kein dauerhaftes Konto verschafft. Das eigene Konto lässt sich dort nicht löschen, das letzte nie; ein neu gesetztes Passwort beendet alle Sitzungen des Kontos.
   - **Erstes Konto:** Solange es keines gibt, schreibt das Basecamp einen Einrichtungscode (`XXXX-XXXX`) ins Log; die Web-UI verlangt ihn für die Einrichtung. Wer die UI zuerst erreicht, kann sie so nicht übernehmen. Alternativ `fybasecamp user add <name>`.
   - **CLI:** `fybasecamp user add|passwd|remove|list` arbeitet direkt auf der Datenbank, auch während das Basecamp läuft. Passwörter kommen verdeckt aus dem Terminal oder als erste Zeile von stdin.
   - **Schutz:** Ändernde Anfragen nur von derselben Origin (`Sec-Fetch-Site`, sonst `Origin` gegen `Host`). Höchstens 10 Fehlversuche (Login, Einrichtungscode, aktuelles Passwort) je IP bzw. IPv6-/64 in 15 min, danach 429 mit `Retry-After`. Unbekannte Benutzernamen kosten dieselbe Zeit wie falsche Passwörter. Alle Antworten tragen `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff` und `Referrer-Policy: same-origin`.
   - Ohne Login erreichbar: `auth/session|login|setup|logout`, die Installer-Dateien und die statische Web-UI.
-- **HTTPS:** Das Basecamp spricht selbst nur HTTP und lauscht standardmäßig auf `127.0.0.1`. Für Zugriff von außen gehört ein Reverse-Proxy mit HTTPS davor (README); lauscht es auf einer anderen Adresse, warnt es beim Start. Eingebautes TLS (`rustls-acme`) und OIDC sind spätere Optionen.
+- **HTTPS** (`crates/basecamp/src/tls.rs`): Standardmäßig HTTP auf `127.0.0.1`. Für Zugriff von außen entweder ein Reverse-Proxy mit HTTPS (README) oder eingebautes HTTPS über tokio-rustls (ring, TLS 1.2/1.3, ALPN `http/1.1`); lauscht es ohne HTTPS auf einer anderen Adresse, warnt es beim Start.
+  - **Zertifikat:** `tls_cert` (PEM-Kette, z. B. certbots `fullchain.pem`) + `tls_key`, oder `tls_self_signed = true` – dann entsteht beim ersten Start `data_dir/web-cert.pem` + `web-key.pem` (rcgen über `fy-tls`, getrennt von der Scout-Identität `cert.pem`) für `localhost`, den Rechnernamen, Loopback und die `listen`-Adresse. Browser warnen dabei; Log und Installer zeigen den Fingerprint zum Abgleich.
+  - **Neu laden:** Alle 30 s (und auf SIGHUP) werden beide Dateien gelesen; bei geändertem Inhalt wird das Paar geparst, auf Zusammengehörigkeit geprüft und über einen eigenen `ResolvesServerCert` getauscht. Unvollständige oder unpassende Paare (certbot ersetzt die Dateien nacheinander) lassen das bisherige aktiv und erscheinen einmal als Warnung.
+  - **Listener:** Ein Task nimmt TCP-Verbindungen an; Handshakes laufen je Verbindung in eigenen Tasks (10 s Timeout, höchstens 256 gleichzeitig), fertige Verbindungen gehen per Kanal an einen eigenen `axum::serve::Listener`. Mit `tap_io` bleibt `ConnectInfo<SocketAddr>` (Rate-Limit) erhalten; beim geordneten Herunterfahren verwirft axum den Listener und der Annahme-Task endet. Beginnt eine Verbindung nicht mit einem TLS-Record, antwortet das Basecamp mit `301` auf `https://<Host><Pfad>`.
+  - **Header:** Mit eingebautem HTTPS `Strict-Transport-Security: max-age=31536000` auf allen Antworten; das Cookie ist immer `Secure`.
+  - **Healthcheck:** `fybasecamp healthcheck` spricht dann TLS (rustls, synchron) und akzeptiert jedes Zertifikat – das Zertifikat lautet auf den öffentlichen Namen, geprüft wird nur, ob das Basecamp antwortet.
+  - Später denkbar: ACME direkt im Basecamp (`rustls-acme`) und OIDC.
 - **Auslieferung:** als systemd-Dienst oder Docker-Image, beides aus demselben `Dockerfile`.
   - **Release-Archiv** `fymonitoring-b<N>-linux-<arch>.tar.gz` (x86_64, aarch64): Basecamp, `install.sh` (`packaging/install-basecamp.sh`), Unit, Default-Config und die Scout-Binaries aller Architekturen. Installation ohne Internet; erneutes Ausführen aktualisiert, `--uninstall [--purge]` entfernt.
   - **Layout:** `/opt/fybasecamp/{fybasecamp,scout/<target>/fyscout}` (root-eigen, Binary wird per Umbenennen ersetzt), Link `/usr/local/bin/fybasecamp`, `/etc/fybasecamp/basecamp.toml` (`0640 root:fybasecamp`, nur beim ersten Mal angelegt), `/var/lib/fybasecamp` als `StateDirectory`.
@@ -139,7 +145,7 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
   - **CLI auf dem Server:** ohne `--config` gelten `$FYBASECAMP_CONFIG`, `./basecamp.toml`, `/etc/fybasecamp/basecamp.toml`. Von root angelegte Dateien im Datenverzeichnis (Datenbank, Zertifikat) bekommen dessen Besitzer, damit `sudo fybasecamp user add` den Dienst nicht aussperrt.
 
 ### Konfiguration
-`basecamp.toml` im Arbeitsverzeichnis oder `--config <pfad>`; fehlt die Datei, gelten die Defaults. Vorlage: `packaging/basecamp.toml` (`listen`, `data_dir`, `poll_interval_secs`, `retention_days`, `retention_minute_days`, `retention_hour_days`, `scout_dir`). `retention_days` galt früher für alle Messwerte und gilt jetzt für die Rohwerte; ältere Konfigurationen bleiben gültig.
+`basecamp.toml` im Arbeitsverzeichnis oder `--config <pfad>`; fehlt die Datei, gelten die Defaults. Vorlage: `packaging/basecamp.toml` (`listen`, `data_dir`, `poll_interval_secs`, `retention_days`, `retention_minute_days`, `retention_hour_days`, `scout_dir`, `tls_cert`/`tls_key` oder `tls_self_signed`). `retention_days` galt früher für alle Messwerte und gilt jetzt für die Rohwerte; ältere Konfigurationen bleiben gültig.
 
 ### REST-API (Web-UI → Basecamp)
 ```
@@ -180,14 +186,14 @@ Alle Endpunkte außer den ersten vier verlangen eine Sitzung (sonst 401). Zeiten
   - Das Ziel des Zurück-Links einer Detailseite liegt im History-Eintrag (`history.state.back`): von der Übersicht „Übersicht“, von der Verwaltung „Scouts“ samt Filtern, bei direktem Aufruf „Scouts“.
 - Dialoge mit dem nativen `<dialog>` (Fokusfalle, Escape, Top-Layer gratis). Erst wenn Filterzustand in der URL, Caching über Seiten hinweg oder sortierbare Großtabellen nötig werden, lohnen TanStack Router/Query/Table.
 - Schriften selbst gehostet (`@fontsource-variable/inter`, `…/jetbrains-mono`), da das Basecamp evtl. ohne Internet läuft.
-- PWA-Manifest, damit sich das Basecamp auf dem Handy installieren lässt.
+- **PWA:** `web/public/manifest.webmanifest` (Standalone, Farben aus den `bg`-Tokens, PNG-Icons 192/512 und maskierbar, erzeugt aus `assets/icon.svg`), `theme-color` für Hell und Dunkel (bei manuell gewähltem Theme setzt `theme.tsx` beide auf das aktive), `apple-touch-icon`. Ohne Service Worker – das Dashboard ist live, Offline-Caching brächte nur veraltete Werte; aktuelle Browser installieren auch ohne. Manifest und Icons sind wie alle statischen Dateien ohne Login abrufbar. Installieren setzt HTTPS mit gültigem Zertifikat voraus (außer `localhost`).
 
 ## Versionierung
 
 - **Build-Nummer** je Komponente als einzige Quelle der Wahrheit, z. B. `fyscout b57`, `fybasecamp b132`. Gesetzt über die Umgebungsvariable `FY_BUILD` beim Build (CI zählt hoch, lokal Default `0`), per `build.rs` als Konstante einkompiliert (`fy_protocol::Build`). Update-Entscheidung = einfacher Vergleich „größer als“.
 - **Protokollversion** `fy_protocol::PROTOCOL_VERSION` — steigt nur bei inkompatiblen API-Änderungen. Das Basecamp unterstützt einen Bereich; Scouts außerhalb davon werden als „Update nötig“ angezeigt.
 - **Warum kein SemVer:** Für Auto-Updates zählt nur „neuer?“ — eine ganze Zahl ist dafür eindeutig; die Kompatibilität steckt in der Protokollversion statt im Versionsstring.
-- Release-Tags: `scout/b57`, `basecamp/b132`.
+- Release-Tags: `b57` – ein Release enthält Basecamp und Scouts mit derselben Build-Nummer (CI, siehe unten).
 
 ## Updates
 
@@ -218,7 +224,12 @@ fymonitoring/
 └─ DESIGN.md       # Design-System der Web-UI
 ```
 
-`scripts/build-release.sh <N> [--image]` baut alles per Docker: Web-UI (node), dann mit `cargo-zigbuild` (gepinntes Image `ghcr.io/rust-cross/cargo-zigbuild`) den Scout für x86_64/aarch64/armv7 und das Basecamp für x86_64/aarch64 als statische musl-Binaries – auf der Build-Plattform, ohne QEMU. Ergebnis in `dist/b<N>/` samt `SHA256SUMS`; Cargo-Registry und `target/` liegen in BuildKit-Caches. Für schnelle Tests baut `scripts/build-scout.sh` nur den Scout für x86_64 (Alpine). Die CI soll später dasselbe Dockerfile verwenden.
+`scripts/build-release.sh <N> [--image]` baut alles per Docker: Web-UI (node), dann mit `cargo-zigbuild` (gepinntes Image `ghcr.io/rust-cross/cargo-zigbuild`) den Scout für x86_64/aarch64/armv7 und das Basecamp für x86_64/aarch64 als statische musl-Binaries – auf der Build-Plattform, ohne QEMU. Ergebnis in `dist/b<N>/` samt `SHA256SUMS`; Cargo-Registry und `target/` liegen in BuildKit-Caches. Für schnelle Tests baut `scripts/build-scout.sh` nur den Scout für x86_64 (Alpine).
+
+**CI** (`.github/workflows/ci.yml`, GitHub Actions):
+- Bei Push und Pull Request: `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace` (Rust stable, Cache über `Swatinem/rust-cache`) sowie in `web/` `npm ci`, Prettier-Prüfung, `tsc -b` und `npm run build`.
+- Bei einem Tag `b<N>` (z. B. `b57`) oder manuell („Run workflow“ mit Build-Nummer): nach erfolgreichen Prüfungen dasselbe `Dockerfile` wie `scripts/build-release.sh` (Stufe `artifacts`, `FY_BUILD=<N>`), danach ein GitHub-Release `b<N>` mit den Archiven und `SHA256SUMS`. Das Basecamp-Image geht per buildx für `linux/amd64` und `linux/arm64` nach `ghcr.io/<owner>/fymonitoring-basecamp:b<N>` und `:latest` (beim manuellen Start abschaltbar); die Rust-Stufe läuft dabei nur einmal auf der Build-Plattform.
+- Ist das Repository-Secret `FY_SIGNING_KEY` gesetzt, wird es als BuildKit-Secret `FY_SIGNING_KEY` an beide Builds gereicht (für die Signatur der Scout-Binaries); ohne Secret läuft der Build wie bisher.
 
 rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rustls 0.23.48 ist `ring` als „ohne Post-Quanten-Schlüsselaustausch“ markiert. Für Monitoring-Daten ist das vertretbar; ein späterer Wechsel auf `aws-lc-rs` ist nur eine Feature-Änderung und lohnt sich, sobald die CI ohnehin per zig/Alpine baut.
 

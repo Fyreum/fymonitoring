@@ -30,6 +30,8 @@ export function demoConfig(): ApiBasecampConfig {
     config_path: "/etc/fybasecamp/basecamp.toml",
     config_file: true,
     listen: "127.0.0.1:8080",
+    tls: "off",
+    tls_cert: null,
     data_dir: "/var/lib/fybasecamp",
     scout_dir: "/opt/fybasecamp/scout",
     poll_interval_secs: 10,

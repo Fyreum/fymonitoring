@@ -593,6 +593,17 @@ function BasecampSection({ data }: { data: SettingsData }) {
           ],
           ["Adresse", <Mono>{config.listen}</Mono>, <ConfigKey name="listen" />],
           [
+            "HTTPS",
+            config.tls === "files" ? (
+              <Mono className="break-all">{config.tls_cert}</Mono>
+            ) : config.tls === "self_signed" ? (
+              "Selbstsigniert"
+            ) : (
+              "Aus (Proxy davor oder nur lokal)"
+            ),
+            <ConfigKey name={config.tls === "self_signed" ? "tls_self_signed" : "tls_cert"} />,
+          ],
+          [
             "Datenverzeichnis",
             <Mono className="break-all">{config.data_dir}</Mono>,
             <ConfigKey name="data_dir" />,
@@ -602,7 +613,7 @@ function BasecampSection({ data }: { data: SettingsData }) {
             config.database_bytes != null ? formatBytes(config.database_bytes) : "unbekannt",
           ],
         ]}
-        wide={["Datenverzeichnis"]}
+        wide={["Datenverzeichnis", "HTTPS"]}
       />
 
       <div className="flex flex-col gap-2">

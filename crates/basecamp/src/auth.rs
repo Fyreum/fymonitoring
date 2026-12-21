@@ -1,7 +1,8 @@
 //! Login für Web-UI und REST-API: Konten mit argon2id-Passwörtern, Sitzungen per Cookie.
 //!
 //! - Das Sitzungs-Token (32 Zufallsbytes) steht nur im Cookie; die Datenbank kennt nur seinen
-//!   SHA-256. Cookie: `HttpOnly`, `SameSite=Strict`, `Secure` hinter einem HTTPS-Proxy.
+//!   SHA-256. Cookie: `HttpOnly`, `SameSite=Strict`, `Secure` mit eingebautem HTTPS oder hinter
+//!   einem HTTPS-Proxy.
 //! - Sitzungen laufen nach [`SESSION_IDLE_MS`] ohne Aktivität ab und verlängern sich bei Nutzung.
 //! - Ändernde Anfragen müssen von derselben Origin kommen ([`same_origin`], gegen CSRF).
 //! - Fehlversuche (Login, Einrichtung, Passwortwechsel) sind je IP begrenzt ([`Limiter`]).
@@ -61,6 +62,8 @@ pub struct Auth {
     hashing: Semaphore,
     /// Wird bei unbekanntem Benutzernamen geprüft, damit die Antwortzeit nichts verrät.
     dummy_hash: String,
+    /// Eingebautes HTTPS: Cookies immer `Secure`, unabhängig von `X-Forwarded-Proto`.
+    native_tls: bool,
 }
 
 impl Auth {
@@ -71,7 +74,19 @@ impl Auth {
             limiter: Mutex::new(Limiter::default()),
             hashing: Semaphore::new(PARALLEL_HASHES),
             dummy_hash: hash_password("fymonitoring-dummy")?,
+            native_tls: false,
         })
+    }
+
+    /// Das Basecamp spricht selbst HTTPS (`tls_cert`/`tls_self_signed`).
+    pub fn with_native_tls(mut self, native_tls: bool) -> Self {
+        self.native_tls = native_tls;
+        self
+    }
+
+    /// Läuft die Verbindung zum Browser über HTTPS – eingebaut oder per Proxy?
+    fn is_https(&self, headers: &HeaderMap) -> bool {
+        self.native_tls || is_https(headers)
     }
 
     /// Der Einrichtungscode; beim ersten Bedarf erzeugt und ins Log geschrieben.
@@ -337,7 +352,7 @@ pub async fn require_session(
             log::error(format_args!("Sitzung verlängern fehlgeschlagen: {e}"));
         }
     }
-    let secure = is_https(req.headers());
+    let secure = state.auth.is_https(req.headers());
     req.extensions_mut().insert(CurrentSession {
         user_id: session.user_id,
         name: session.name,
@@ -594,7 +609,10 @@ async fn start_session(
         setup_required: false,
     };
     Ok((
-        [(SET_COOKIE, session_cookie(&token, is_https(headers)))],
+        [(
+            SET_COOKIE,
+            session_cookie(&token, state.auth.is_https(headers)),
+        )],
         Json(body),
     )
         .into_response())
@@ -608,7 +626,7 @@ pub async fn logout(State(state): State<Shared>, headers: HeaderMap) -> Result<R
     }
     Ok((
         StatusCode::NO_CONTENT,
-        [(SET_COOKIE, clear_cookie(is_https(&headers)))],
+        [(SET_COOKIE, clear_cookie(state.auth.is_https(&headers)))],
     )
         .into_response())
 }
@@ -701,6 +719,17 @@ mod tests {
                 .unwrap()
                 .ends_with("; Secure")
         );
+    }
+
+    #[test]
+    fn native_tls_always_secure() {
+        let auth = Auth::new().unwrap();
+        assert!(!auth.is_https(&HeaderMap::new()));
+        let auth = auth.with_native_tls(true);
+        assert!(auth.is_https(&HeaderMap::new()));
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-proto", HeaderValue::from_static("http"));
+        assert!(auth.is_https(&headers), "Header ändert nichts");
     }
 
     #[test]

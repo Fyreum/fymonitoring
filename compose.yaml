@@ -4,7 +4,12 @@
 #   docker compose exec basecamp fybasecamp user add admin
 #
 # Die Web-UI ist nur lokal erreichbar (127.0.0.1:8080). Für Zugriff von außen einen
-# Reverse-Proxy mit HTTPS davorsetzen (README).
+# Reverse-Proxy mit HTTPS davorsetzen oder eingebautes HTTPS einschalten (README,
+# „Zugriff von außen“), z. B. mit eigener Konfiguration (tls_cert/tls_key) und Zertifikaten:
+#     ports: ["8443:8080"]
+#     volumes:
+#       - ./basecamp.toml:/etc/fybasecamp/basecamp.toml:ro
+#       - ./tls:/etc/fybasecamp/tls:ro
 services:
   basecamp:
     build:

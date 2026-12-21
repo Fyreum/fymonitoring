@@ -10,6 +10,7 @@ mod rollup;
 #[cfg(test)]
 mod rollup_bench;
 mod store;
+mod tls;
 mod users;
 mod web;
 
@@ -166,6 +167,7 @@ pub fn align_ownership(data_dir: &Path) {
 
 /// Für Docker-`HEALTHCHECK` und Monitoring: fragt `GET /api/v1/auth/session` beim laufenden
 /// Basecamp ab. Kommt ohne HTTP-Client aus, damit das Image keine Shell und kein curl braucht.
+/// Mit eingebautem HTTPS per TLS, ohne das Zertifikat zu prüfen (siehe [`tls::healthcheck_stream`]).
 fn healthcheck(config_path: &Path) -> Result<(), String> {
     use std::io::{Read, Write};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
@@ -184,13 +186,18 @@ fn healthcheck(config_path: &Path) -> Result<(), String> {
     stream
         .set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
-    stream
-        .write_all(b"GET /api/v1/auth/session HTTP/1.0\r\nHost: localhost\r\n\r\n")
-        .map_err(|e| format!("{addr}: {e}"))?;
-    let mut head = [0u8; 12];
-    stream
-        .read_exact(&mut head)
-        .map_err(|e| format!("{addr}: {e}"))?;
+    fn exchange(stream: &mut (impl Read + Write)) -> std::io::Result<[u8; 12]> {
+        stream.write_all(b"GET /api/v1/auth/session HTTP/1.0\r\nHost: localhost\r\n\r\n")?;
+        let mut head = [0u8; 12];
+        stream.read_exact(&mut head)?;
+        Ok(head)
+    }
+    let head = if config.tls().is_some() {
+        exchange(&mut tls::healthcheck_stream(stream, addr.ip())?)
+    } else {
+        exchange(&mut stream)
+    }
+    .map_err(|e| format!("{addr}: {e}"))?;
     // "HTTP/1.x 200"
     if head.starts_with(b"HTTP/1.") && &head[9..12] == b"200" {
         println!("ok");
@@ -205,10 +212,14 @@ fn healthcheck(config_path: &Path) -> Result<(), String> {
 
 fn serve(config_path: &Path) -> Result<(), String> {
     let (config, identity) = load(config_path)?;
+    let web_tls = match config.tls() {
+        Some(source) => Some(tls::WebTls::load(&source, &config.data_dir, config.listen)?),
+        None => None,
+    };
     let db_path = config.db_path();
     let db = Db::open(&db_path).map_err(|e| format!("{}: {e}", db_path.display()))?;
     let fingerprint = identity.fingerprint;
-    let auth = Auth::new()?;
+    let auth = Auth::new()?.with_native_tls(web_tls.is_some());
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -243,35 +254,68 @@ fn serve(config_path: &Path) -> Result<(), String> {
             .merge(install::router(config.scout_dir()))
             .fallback(web::static_files)
             .layer(axum::middleware::map_response(web::security_headers));
+        let app = match web_tls {
+            Some(_) => app.layer(axum::middleware::map_response(
+                tls::strict_transport_security,
+            )),
+            None => app,
+        };
 
         let listener = tokio::net::TcpListener::bind(config.listen)
             .await
             .map_err(|e| format!("{}: {e}", config.listen))?;
+        let scheme = if web_tls.is_some() { "https" } else { "http" };
         log::info(format_args!(
-            "fybasecamp {BUILD} auf http://{}, {} Scouts, {users} Konten, Fingerprint {fingerprint}",
+            "fybasecamp {BUILD} auf {scheme}://{}, {} Scouts, {users} Konten, Fingerprint {fingerprint}",
             config.listen,
             ids.len()
         ));
         if users == 0 {
             state.auth.setup_code();
         }
-        if !config.listen.ip().is_loopback() {
-            log::warn(format_args!(
-                "Web-UI lauscht auf {} ohne HTTPS – von außen nur über einen Reverse-Proxy mit \
-                 HTTPS erreichbar machen, sonst gehen Passwörter unverschlüsselt übers Netz",
+        match &web_tls {
+            Some(web_tls) if web_tls.self_signed => log::info(format_args!(
+                "HTTPS mit selbstsigniertem Zertifikat ({}); Browser warnen beim ersten \
+                 Aufruf. Fingerprint zum Abgleich: {}",
+                config.data_dir.join(tls::WEB_CERT_FILE).display(),
+                web_tls.fingerprint
+            )),
+            Some(web_tls) => log::info(format_args!(
+                "HTTPS-Zertifikat {}, Fingerprint {}",
+                config.tls_cert.as_deref().unwrap_or(Path::new("")).display(),
+                web_tls.fingerprint
+            )),
+            None if !config.listen.ip().is_loopback() => log::warn(format_args!(
+                "Web-UI lauscht auf {} ohne HTTPS – eingebautes HTTPS (tls_cert/tls_key oder \
+                 tls_self_signed) einschalten oder einen Reverse-Proxy mit HTTPS vorschalten, \
+                 sonst gehen Passwörter unverschlüsselt übers Netz",
                 config.listen
-            ));
+            )),
+            None => {}
         }
 
         tokio::spawn(rollup::run(db.clone(), config.retention()));
         tokio::spawn(cleanup_loop(db, config.retention()));
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(shutdown_signal())
-            .await
-            .map_err(|e| e.to_string())?;
+        let app = app.into_make_service_with_connect_info::<SocketAddr>();
+        match web_tls {
+            Some(web_tls) => {
+                use axum::serve::ListenerExt;
+                // tap_io: liefert die `Connected`-Implementierung für `ConnectInfo<SocketAddr>`.
+                let listener = tls::TlsListener::new(listener, web_tls.acceptor())
+                    .map_err(|e| e.to_string())?
+                    .tap_io(|_| {});
+                tokio::spawn(web_tls.watch());
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(shutdown_signal())
+                    .await
+            }
+            None => {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(shutdown_signal())
+                    .await
+            }
+        }
+        .map_err(|e| e.to_string())?;
         log::info(format_args!("beende"));
         Ok(())
     })

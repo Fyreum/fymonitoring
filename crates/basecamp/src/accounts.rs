@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{ApiError, ApiState};
 use crate::auth::{self, CurrentSession, normalize_username, validate_password};
+use crate::config::TlsSource;
 use crate::store::{AccountEntry, DeleteUser, SessionEntry};
 use crate::{log, now_ms};
 
@@ -259,6 +260,10 @@ pub struct ConfigView {
     /// Ob die Datei existiert; sonst gelten die Defaults
     config_file: bool,
     listen: String,
+    /// Eingebautes HTTPS: `off`, `files` (`tls_cert`/`tls_key`) oder `self_signed`
+    tls: &'static str,
+    /// Zertifikatsdatei bei `files`
+    tls_cert: Option<String>,
     data_dir: String,
     scout_dir: String,
     poll_interval_secs: u32,
@@ -304,6 +309,12 @@ pub async fn basecamp_config(State(state): State<Shared>) -> Json<ConfigView> {
             .await
             .is_ok_and(|m| m.is_file()),
         listen: config.listen.to_string(),
+        tls: match config.tls() {
+            None => "off",
+            Some(TlsSource::Files { .. }) => "files",
+            Some(TlsSource::SelfSigned) => "self_signed",
+        },
+        tls_cert: config.tls_cert.as_deref().map(display_path),
         data_dir: display_path(&config.data_dir),
         scout_dir: display_path(&config.scout_dir()),
         poll_interval_secs: config.poll_interval_secs,

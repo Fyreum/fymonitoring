@@ -49,11 +49,22 @@ pub fn fingerprint_of(cert: &[u8]) -> Fingerprint {
 /// Lädt Zertifikat und Schlüssel aus `dir` oder erzeugt sie beim ersten Aufruf.
 /// `name` landet als Subject Alternative Name im Zertifikat (z. B. `fyscout`).
 pub fn load_or_create(dir: &Path, name: &str) -> io::Result<Identity> {
-    let cert_path = dir.join(CERT_FILE);
-    let key_path = dir.join(KEY_FILE);
+    load_or_create_files(dir, CERT_FILE, KEY_FILE, &[name.to_owned()])
+}
+
+/// Wie [`load_or_create`], aber mit eigenen Dateinamen und beliebig vielen Namen im
+/// Zertifikat (DNS-Namen oder IP-Adressen). Die Namen zählen nur beim Erzeugen.
+pub fn load_or_create_files(
+    dir: &Path,
+    cert_file: &str,
+    key_file: &str,
+    names: &[String],
+) -> io::Result<Identity> {
+    let cert_path = dir.join(cert_file);
+    let key_path = dir.join(key_file);
 
     if !cert_path.exists() || !key_path.exists() {
-        create(dir, name, &cert_path, &key_path)?;
+        create(dir, names, &cert_path, &key_path)?;
     }
 
     let cert = CertificateDer::from_pem_file(&cert_path).map_err(|e| pem_error(&cert_path, e))?;
@@ -77,7 +88,7 @@ fn pem_error(path: &Path, e: rustls::pki_types::pem::Error) -> io::Error {
 /// könnten Schlüssel und Zertifikat aus verschiedenen Prozessen stammen und TLS wäre dauerhaft
 /// kaputt. Wer `key.pem` als Erster anlegt, schreibt das Paar – ein Hardlink schlägt fehl, wenn
 /// es die Datei schon gibt; die anderen warten auf das Zertifikat des Gewinners.
-fn create(dir: &Path, name: &str, cert_path: &Path, key_path: &Path) -> io::Result<()> {
+fn create(dir: &Path, names: &[String], cert_path: &Path, key_path: &Path) -> io::Result<()> {
     if key_path.exists() {
         // Ein anderer Prozess schreibt gerade das Zertifikat – oder ist dabei abgebrochen.
         if wait_for(cert_path) {
@@ -88,9 +99,12 @@ fn create(dir: &Path, name: &str, cert_path: &Path, key_path: &Path) -> io::Resu
             _ => {}
         }
     }
-    let generated =
-        rcgen::generate_simple_self_signed(vec![name.to_owned()]).map_err(io::Error::other)?;
-    let tmp_key = temp_path(dir, KEY_FILE);
+    let generated = rcgen::generate_simple_self_signed(names).map_err(io::Error::other)?;
+    let key_file = key_path
+        .file_name()
+        .and_then(|f| f.to_str())
+        .unwrap_or(KEY_FILE);
+    let tmp_key = temp_path(dir, key_file);
     write_synced(
         &tmp_key,
         generated.signing_key.serialize_pem().as_bytes(),

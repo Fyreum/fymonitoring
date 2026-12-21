@@ -28,6 +28,10 @@ export interface ApiBasecampConfig {
   /** false: Datei fehlt, es gelten die Defaults */
   config_file: boolean;
   listen: string;
+  /** Eingebautes HTTPS */
+  tls: "off" | "files" | "self_signed";
+  /** Zertifikatsdatei bei `tls: "files"` */
+  tls_cert: string | null;
   data_dir: string;
   scout_dir: string;
   poll_interval_secs: number;

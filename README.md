@@ -43,7 +43,7 @@ cargo run -p fybasecamp -- user add admin       # Konto für die Web-UI anlegen
 
 ## Basecamp installieren
 
-`scripts/build-release.sh <build>` erzeugt in `dist/b<build>/` je Architektur (x86_64, aarch64) ein Archiv mit Basecamp, Installer, systemd-Unit, Konfiguration und den Scout-Binaries für alle unterstützten Server. Die Installation braucht kein Internet.
+`scripts/build-release.sh <build>` erzeugt in `dist/b<build>/` je Architektur (x86_64, aarch64) ein Archiv mit Basecamp, Installer, systemd-Unit, Konfiguration und den Scout-Binaries für alle unterstützten Server. Die Installation braucht kein Internet. Für einen Tag `b<build>` legt die CI (`.github/workflows/ci.yml`) dieselben Archive samt `SHA256SUMS` als GitHub-Release ab und pusht das Image nach `ghcr.io/<owner>/fymonitoring-basecamp`.
 
 ### Als systemd-Dienst
 
@@ -89,7 +89,39 @@ Ohne `--config` sucht `fybasecamp` die Konfiguration in `$FYBASECAMP_CONFIG`, `.
 
 ### Zugriff von außen
 
-Das Basecamp spricht selbst kein HTTPS und lauscht standardmäßig nur auf `127.0.0.1:8080`. Für Zugriff von außen einen Reverse-Proxy mit HTTPS davorsetzen, z. B. Caddy (holt das Zertifikat selbst):
+Standardmäßig lauscht das Basecamp nur auf `127.0.0.1:8080` und spricht HTTP. Für Zugriff von außen gehört HTTPS davor – eingebaut oder über einen Reverse-Proxy. Lauscht das Basecamp ohne HTTPS auf einer anderen Adresse, warnt es beim Start.
+
+**Eingebautes HTTPS mit eigenem Zertifikat**, z. B. von Let's Encrypt (certbot). In `/etc/fybasecamp/basecamp.toml`:
+
+```toml
+listen = "0.0.0.0:8443"
+tls_cert = "/etc/fybasecamp/tls/fullchain.pem"   # Zertifikat inkl. Zwischenzertifikaten
+tls_key = "/etc/fybasecamp/tls/privkey.pem"
+```
+
+Der Dienst läuft als Benutzer `fybasecamp` und darf `/etc/letsencrypt` nicht lesen. Ein Deploy-Hook kopiert Zertifikat und Schlüssel nach jeder Erneuerung an eine lesbare Stelle. Geänderte Dateien übernimmt das Basecamp innerhalb von 30 Sekunden ohne Neustart (sofort mit `systemctl kill -s HUP fybasecamp`); passt der Schlüssel noch nicht zum Zertifikat, bleibt das bisherige aktiv.
+
+```sh
+sudo install -d -m 0750 -g fybasecamp /etc/fybasecamp/tls
+sudo tee /etc/letsencrypt/renewal-hooks/deploy/fybasecamp >/dev/null <<'HOOK'
+#!/bin/sh
+case "$RENEWED_LINEAGE" in */basecamp.example) ;; *) exit 0 ;; esac
+install -m 0640 -g fybasecamp "$RENEWED_LINEAGE/fullchain.pem" /etc/fybasecamp/tls/fullchain.pem
+install -m 0640 -g fybasecamp "$RENEWED_LINEAGE/privkey.pem" /etc/fybasecamp/tls/privkey.pem
+HOOK
+sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/fybasecamp
+sudo certbot certonly --standalone -d basecamp.example    # oder --webroot / DNS-Challenge
+sudo RENEWED_LINEAGE=/etc/letsencrypt/live/basecamp.example /etc/letsencrypt/renewal-hooks/deploy/fybasecamp
+sudo systemctl restart fybasecamp
+```
+
+Für Port 443 braucht der Dienst `CAP_NET_BIND_SERVICE` (Hinweis in `fybasecamp.service`). Im Docker-Image die Dateien nach `/etc/fybasecamp/tls` mounten (für Benutzer 65532 lesbar) und eine eigene Konfiguration mit `tls_cert`/`tls_key` verwenden (Vorlage `packaging/basecamp.docker.toml`, Beispiel in `compose.yaml`).
+
+**Selbstsigniert fürs LAN:** `tls_self_signed = true` erzeugt beim ersten Start `web-cert.pem` und `web-key.pem` im Datenverzeichnis, ausgestellt auf `localhost`, den Rechnernamen und die `listen`-Adresse. Da keine Zertifizierungsstelle dafür bürgt, warnen Browser beim ersten Aufruf („Verbindung ist nicht privat“). Vor dem Fortfahren den Fingerprint in den Zertifikatsdetails des Browsers mit dem aus Log bzw. Installer-Ausgabe („Fingerprint zum Abgleich“) vergleichen. Ganz ohne Warnung geht es nur, wenn `web-cert.pem` auf den Geräten als vertrauenswürdig importiert wird. Ein neues Zertifikat (z. B. für einen geänderten Rechnernamen) entsteht, wenn beide Dateien gelöscht werden und das Basecamp neu startet. Zum Installieren als App auf dem Handy verlangen die meisten Browser ein gültiges Zertifikat.
+
+Mit eingebautem HTTPS ist das Sitzungs-Cookie immer `Secure`, alle Antworten tragen `Strict-Transport-Security` (ein Jahr – Browser, denen das Zertifikat vertraut, rufen den Namen in dieser Zeit nur noch per HTTPS auf), und Aufrufe per `http://` auf denselben Port werden auf `https://` umgeleitet. `fybasecamp healthcheck` prüft dann per TLS.
+
+**Reverse-Proxy**, z. B. Caddy (holt das Zertifikat selbst), vor dem nur lokal lauschenden Basecamp:
 
 ```
 basecamp.example {
