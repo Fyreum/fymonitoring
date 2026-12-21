@@ -56,7 +56,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   // beim Neuaufbau bereits die CSS-Variablen des neuen Themes lesen.
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = resolved;
-  }, [resolved]);
+    syncThemeColor(preference === "auto" ? null : cssVar("--bg"));
+  }, [preference, resolved]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
@@ -77,6 +78,17 @@ export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
   if (!ctx) throw new Error("useTheme muss innerhalb von <ThemeProvider> verwendet werden");
   return ctx;
+}
+
+/**
+ * Farbe der Browser-/App-Leiste (`theme-color`). index.html enthält je einen Eintrag für Hell
+ * und Dunkel (per `media`); bei „Auto“ gelten diese, sonst beide in der Farbe des gewählten Themes.
+ */
+function syncThemeColor(color: string | null) {
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
+    meta.dataset.color ??= meta.content;
+    meta.content = color || meta.dataset.color;
+  }
 }
 
 /** Liest ein Design-Token (CSS-Variable) des aktuell gesetzten Themes. */

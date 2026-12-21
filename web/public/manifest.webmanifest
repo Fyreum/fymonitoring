@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "FyMonitoring",
+  "short_name": "FyMonitoring",
+  "description": "Server-Monitoring: CPU, RAM, Disks und Netzwerk aller Scouts im Blick",
+  "lang": "de",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f9f9fb",
+  "theme_color": "#f9f9fb",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
