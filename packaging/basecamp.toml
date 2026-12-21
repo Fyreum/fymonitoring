@@ -1,9 +1,20 @@
 # FyMonitoring Basecamp – Konfiguration
 
-# Web-UI und REST-API (mit Login, aber ohne eigenes HTTPS). Für Zugriff von
-# außen lokal binden lassen und einen Reverse-Proxy mit HTTPS vorschalten,
-# z. B. Caddy: `basecamp.example { reverse_proxy 127.0.0.1:8080 }`.
+# Web-UI und REST-API (mit Login). Für Zugriff von außen entweder lokal binden
+# lassen und einen Reverse-Proxy mit HTTPS vorschalten, z. B. Caddy:
+# `basecamp.example { reverse_proxy 127.0.0.1:8080 }` – oder unten eingebautes
+# HTTPS einschalten und z. B. auf "0.0.0.0:8443" lauschen.
 listen = "127.0.0.1:8080"
+
+# Eingebautes HTTPS mit eigenem Zertifikat (PEM), z. B. von certbot. Geänderte
+# Dateien übernimmt das Basecamp innerhalb von 30 s ohne Neustart. Der Dienst-
+# Benutzer muss beide Dateien lesen können (README, „Zugriff von außen“).
+# tls_cert = "/etc/fybasecamp/tls/fullchain.pem"
+# tls_key = "/etc/fybasecamp/tls/privkey.pem"
+
+# Oder fürs LAN: selbstsigniertes Zertifikat in data_dir (web-cert.pem). Browser
+# warnen beim ersten Aufruf; Fingerprint zum Abgleich steht im Log.
+# tls_self_signed = true
 
 # Datenbank, Zertifikat und Schlüssel des Basecamps.
 data_dir = "/var/lib/fybasecamp"

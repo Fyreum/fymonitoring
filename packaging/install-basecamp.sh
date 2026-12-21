@@ -157,9 +157,23 @@ if [ "$ready" -ne 1 ]; then
 fi
 
 LISTEN="$(sed -n 's/^[[:space:]]*listen[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$CONFIG" | head -n 1)"
+LISTEN="${LISTEN:-127.0.0.1:8080}"
+# Eingebautes HTTPS: tls_cert oder tls_self_signed = true (nicht auskommentiert)
+SCHEME=http
+if grep -Eq '^[[:space:]]*(tls_cert[[:space:]]*=|tls_self_signed[[:space:]]*=[[:space:]]*true)' "$CONFIG"; then
+    SCHEME=https
+fi
+# Lauscht es auf allen Adressen, den Rechnernamen statt 0.0.0.0 anzeigen.
+case "$LISTEN" in
+    0.0.0.0:*|\[::\]:*) URL_HOST="$(hostname -f 2>/dev/null || hostname):${LISTEN##*:}" ;;
+    *)                  URL_HOST="$LISTEN" ;;
+esac
 FINGERPRINT="$("$INSTALL_DIR/fybasecamp" fingerprint --config "$CONFIG")"
-CODE="$(journalctl -u "$SERVICE" --since "$SINCE" -o cat --no-pager 2>/dev/null \
+LOG="$(journalctl -u "$SERVICE" --since "$SINCE" -o cat --no-pager 2>/dev/null || true)"
+CODE="$(printf '%s\n' "$LOG" \
     | sed -n 's/.*Einrichtungscode für die Web-UI: \([A-Z0-9]*-[A-Z0-9]*\).*/\1/p' | tail -n 1)"
+WEB_FINGERPRINT="$(printf '%s\n' "$LOG" \
+    | sed -n 's/.*selbstsigniertem Zertifikat.*Fingerprint zum Abgleich: \(sha256:[0-9a-f]*\).*/\1/p' | tail -n 1)"
 
 echo
 if [ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$NEW_VERSION" ]; then
@@ -167,8 +181,14 @@ if [ -n "$OLD_VERSION" ] && [ "$OLD_VERSION" != "$NEW_VERSION" ]; then
 else
     echo "Basecamp läuft: $NEW_VERSION"
 fi
-echo "  Web-UI:       http://${LISTEN:-127.0.0.1:8080}"
+echo "  Web-UI:       $SCHEME://$URL_HOST"
 echo "  Fingerprint:  $FINGERPRINT"
+if [ -n "$WEB_FINGERPRINT" ]; then
+    echo
+    echo "Die Web-UI nutzt ein selbstsigniertes Zertifikat; der Browser warnt beim ersten"
+    echo "Aufruf. Vor dem Fortfahren den Fingerprint in den Zertifikatsdetails abgleichen:"
+    echo "  Web-Zertifikat: $WEB_FINGERPRINT"
+fi
 if [ -n "$CODE" ]; then
     echo
     echo "Noch kein Konto. In der Web-UI mit diesem Einrichtungscode das erste Konto anlegen:"
@@ -181,6 +201,15 @@ case "$LISTEN" in
     127.*|localhost:*|\[::1\]:*)
         echo
         echo "Das Basecamp lauscht nur lokal. Für Zugriff von außen einen Reverse-Proxy mit"
-        echo "HTTPS davorsetzen (siehe README) oder in $CONFIG 'listen' ändern."
+        echo "HTTPS davorsetzen oder in $CONFIG eingebautes HTTPS (tls_cert/tls_key oder"
+        echo "tls_self_signed) einschalten und 'listen' ändern (siehe README)."
+        ;;
+    *)
+        if [ "$SCHEME" = http ]; then
+            echo
+            echo "Achtung: Die Web-UI ist ohne HTTPS von außen erreichbar – Passwörter gehen"
+            echo "unverschlüsselt übers Netz. In $CONFIG tls_cert/tls_key oder tls_self_signed"
+            echo "setzen oder einen Reverse-Proxy mit HTTPS davorsetzen (siehe README)."
+        fi
         ;;
 esac

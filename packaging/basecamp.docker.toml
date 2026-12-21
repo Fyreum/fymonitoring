@@ -3,8 +3,19 @@
 # Eigene Werte: diese Datei nach /etc/fybasecamp/basecamp.toml mounten.
 
 # Im Container auf allen Adressen; nach außen nur über den veröffentlichten
-# Port, z. B. `-p 127.0.0.1:8080:8080` hinter einem Reverse-Proxy mit HTTPS.
+# Port, z. B. `-p 127.0.0.1:8080:8080` hinter einem Reverse-Proxy mit HTTPS –
+# oder mit eingebautem HTTPS direkt, z. B. `-p 8443:8080`.
 listen = "0.0.0.0:8080"
+
+# Eingebautes HTTPS mit eigenem Zertifikat (PEM), z. B. per Bind-Mount nach
+# /etc/fybasecamp/tls (für Benutzer 65532 lesbar). Geänderte Dateien übernimmt
+# das Basecamp innerhalb von 30 s ohne Neustart.
+# tls_cert = "/etc/fybasecamp/tls/fullchain.pem"
+# tls_key = "/etc/fybasecamp/tls/privkey.pem"
+
+# Oder fürs LAN: selbstsigniertes Zertifikat im Volume (/data/web-cert.pem).
+# Browser warnen beim ersten Aufruf; Fingerprint zum Abgleich steht im Log.
+# tls_self_signed = true
 
 # Volume für Datenbank, Zertifikat und Schlüssel.
 data_dir = "/data"
