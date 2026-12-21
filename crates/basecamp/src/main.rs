@@ -1,3 +1,4 @@
+mod accounts;
 mod api;
 mod auth;
 mod client;
@@ -230,6 +231,8 @@ fn serve(config_path: &Path) -> Result<(), String> {
             poll_interval_secs: config.poll_interval_secs,
             scout_dir: config.scout_dir(),
             auth,
+            config: config.clone(),
+            config_path: config_path.to_path_buf(),
         });
         let app = api::router(state.clone())
             .merge(install::router(config.scout_dir()))

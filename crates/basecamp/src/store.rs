@@ -16,7 +16,7 @@ use serde::Serialize;
 pub use rusqlite::Error;
 pub type Result<T> = std::result::Result<T, Error>;
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE scouts (
@@ -98,8 +98,18 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_by_user ON sessions (user_id);
 ";
 
+/// Sitzungen in der Web-UI anzeigen und einzeln beenden: `id` ist eine zufällige, nicht geheime
+/// Kennung (der Token-Hash verlässt die Datenbank nie), dazu Browser und IP bei der Anmeldung.
+const SCHEMA_V3: &str = "
+ALTER TABLE sessions ADD COLUMN id TEXT;
+ALTER TABLE sessions ADD COLUMN user_agent TEXT;
+ALTER TABLE sessions ADD COLUMN ip TEXT;
+UPDATE sessions SET id = lower(hex(randomblob(8)));
+CREATE UNIQUE INDEX sessions_by_id ON sessions (id);
+";
+
 /// Schema-Schritte in Reihenfolge; Index + 1 = `user_version` danach.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [SCHEMA_V1, SCHEMA_V2];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
 
 /// SQLite speichert nur i64; Byte-Zähler passen praktisch immer hinein.
 fn i(v: u64) -> i64 {
@@ -604,6 +614,51 @@ pub struct SessionUser {
     pub last_seen_ms: i64,
 }
 
+/// Woher eine Sitzung stammt; nur zur Anzeige in der Web-UI.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionClient {
+    pub user_agent: Option<String>,
+    pub ip: Option<String>,
+}
+
+/// Eine Sitzung, wie die Web-UI sie unter „Einstellungen“ zeigt – ohne Token-Hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SessionEntry {
+    pub id: String,
+    pub created_ms: i64,
+    pub last_seen_ms: i64,
+    pub expires_ms: i64,
+    pub user_agent: Option<String>,
+    pub ip: Option<String>,
+    /// Die Sitzung der Anfrage selbst
+    pub current: bool,
+}
+
+/// Ein Konto in der Kontenliste der Web-UI – ohne Passwort-Hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccountEntry {
+    #[serde(skip)]
+    pub id: i64,
+    pub name: String,
+    pub created_ms: i64,
+    pub password_changed_ms: i64,
+    /// Gültige Sitzungen
+    pub sessions: i64,
+    /// Letzte Aktivität über alle gültigen Sitzungen
+    pub last_seen_ms: Option<i64>,
+}
+
+/// Ergebnis von [`Store::delete_other_user`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteUser {
+    Deleted,
+    NotFound,
+    /// Das eigene Konto lässt sich über die Web-UI nicht löschen.
+    IsSelf,
+    /// Das letzte Konto bleibt, sonst wäre die Web-UI wieder offen für die Einrichtung.
+    LastAccount,
+}
+
 impl Store {
     pub fn user_count(&self) -> Result<i64> {
         self.conn
@@ -713,6 +768,52 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Alle Konten für die Kontenliste der Web-UI, nach Namen sortiert.
+    pub fn accounts(&self, now_ms: i64) -> Result<Vec<AccountEntry>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT u.id, u.name, u.created_ms, u.password_changed_ms,
+                    COUNT(s.token_hash), MAX(s.last_seen_ms)
+             FROM users u LEFT JOIN sessions s ON s.user_id = u.id AND s.expires_ms > ?1
+             GROUP BY u.id ORDER BY u.name",
+        )?;
+        let rows = stmt.query_map([now_ms], |r| {
+            Ok(AccountEntry {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                created_ms: r.get(2)?,
+                password_changed_ms: r.get(3)?,
+                sessions: r.get(4)?,
+                last_seen_ms: r.get(5)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Löscht ein anderes Konto als `current_user_id` samt Sitzungen – aber nie das letzte.
+    pub fn delete_other_user(&mut self, name: &str, current_user_id: i64) -> Result<DeleteUser> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let Some(id) = tx
+            .query_row("SELECT id FROM users WHERE name = ?1", [name], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()?
+        else {
+            return Ok(DeleteUser::NotFound);
+        };
+        if id == current_user_id {
+            return Ok(DeleteUser::IsSelf);
+        }
+        let count: i64 = tx.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
+        if count <= 1 {
+            return Ok(DeleteUser::LastAccount);
+        }
+        tx.execute("DELETE FROM users WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(DeleteUser::Deleted)
+    }
+
     /// Löscht ein Konto samt Sitzungen. `false`, wenn es den Namen nicht gab.
     pub fn delete_user(&self, name: &str) -> Result<bool> {
         Ok(self
@@ -721,19 +822,86 @@ impl Store {
             > 0)
     }
 
+    /// Legt eine Sitzung an; die anzeigbare `id` erzeugt SQLite zufällig.
     pub fn create_session(
         &self,
         token_hash: &str,
         user_id: i64,
         now_ms: i64,
         expires_ms: i64,
+        client: &SessionClient,
     ) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO sessions (token_hash, user_id, created_ms, last_seen_ms, expires_ms)
-             VALUES (?1, ?2, ?3, ?3, ?4)",
-            params![token_hash, user_id, now_ms, expires_ms],
+            "INSERT INTO sessions
+                (token_hash, user_id, created_ms, last_seen_ms, expires_ms, id, user_agent, ip)
+             VALUES (?1, ?2, ?3, ?3, ?4, lower(hex(randomblob(8))), ?5, ?6)",
+            params![
+                token_hash,
+                user_id,
+                now_ms,
+                expires_ms,
+                client.user_agent,
+                client.ip
+            ],
         )?;
         Ok(())
+    }
+
+    /// Gültige Sitzungen eines Kontos, die aktuelle zuerst, dann nach letzter Aktivität.
+    pub fn user_sessions(
+        &self,
+        user_id: i64,
+        current_hash: &str,
+        now_ms: i64,
+    ) -> Result<Vec<SessionEntry>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, created_ms, last_seen_ms, expires_ms, user_agent, ip, token_hash = ?2
+             FROM sessions WHERE user_id = ?1 AND expires_ms > ?3
+             ORDER BY token_hash = ?2 DESC, last_seen_ms DESC, created_ms DESC",
+        )?;
+        let rows = stmt.query_map(params![user_id, current_hash, now_ms], |r| {
+            Ok(SessionEntry {
+                id: r.get(0)?,
+                created_ms: r.get(1)?,
+                last_seen_ms: r.get(2)?,
+                expires_ms: r.get(3)?,
+                user_agent: r.get(4)?,
+                ip: r.get(5)?,
+                current: r.get(6)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Beendet eine Sitzung des Kontos über ihre `id`. `None`, wenn es sie (für dieses Konto)
+    /// nicht gibt, sonst ob es die Sitzung `current_hash` war.
+    pub fn delete_user_session(
+        &self,
+        user_id: i64,
+        id: &str,
+        current_hash: &str,
+    ) -> Result<Option<bool>> {
+        let Some(hash) = self
+            .conn
+            .query_row(
+                "SELECT token_hash FROM sessions WHERE user_id = ?1 AND id = ?2",
+                params![user_id, id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        self.delete_session(&hash)?;
+        Ok(Some(hash == current_hash))
+    }
+
+    /// Beendet alle Sitzungen des Kontos außer `keep_hash`; liefert ihre Anzahl.
+    pub fn delete_other_sessions(&self, user_id: i64, keep_hash: &str) -> Result<usize> {
+        self.conn.execute(
+            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+            params![user_id, keep_hash],
+        )
     }
 
     /// Die Sitzung zum Token-Hash, sofern sie noch nicht abgelaufen ist.
@@ -1088,6 +1256,7 @@ mod tests {
     #[test]
     fn users_and_sessions() {
         let (_d, mut store) = store();
+        let none = SessionClient::default();
         assert_eq!(store.create_first_user("Admin", "h1", 0).unwrap(), Some(1));
         assert_eq!(
             store.create_first_user("other", "h", 0).unwrap(),
@@ -1103,8 +1272,8 @@ mod tests {
         let admin = store.user_by_name("ADMIN").unwrap().unwrap();
         assert_eq!((admin.id, admin.name.as_str()), (1, "Admin"));
 
-        store.create_session("s1", 1, 100, 1_000).unwrap();
-        store.create_session("s2", 1, 100, 1_000).unwrap();
+        store.create_session("s1", 1, 100, 1_000, &none).unwrap();
+        store.create_session("s2", 1, 100, 1_000, &none).unwrap();
         assert_eq!(store.session("s1", 500).unwrap().unwrap().name, "Admin");
         assert_eq!(store.session("s1", 1_000).unwrap(), None, "abgelaufen");
         store.touch_session("s1", 900, 2_000).unwrap();
@@ -1122,7 +1291,7 @@ mod tests {
         assert_eq!(store.user_by_id(1).unwrap().unwrap().password_hash, "h2");
 
         assert_eq!(store.cleanup_sessions(2_000).unwrap(), 1);
-        store.create_session("s3", 1, 0, 5_000).unwrap();
+        store.create_session("s3", 1, 0, 5_000, &none).unwrap();
         assert!(store.delete_user("admin").unwrap());
         assert_eq!(
             store.session("s3", 0).unwrap(),
@@ -1130,5 +1299,156 @@ mod tests {
             "Sitzungen mitgelöscht"
         );
         assert_eq!(store.user_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn session_list_and_revoke() {
+        let (_d, store) = store();
+        store.create_user("anna", "h", 0).unwrap();
+        store.create_user("ben", "h", 0).unwrap();
+        let browser = SessionClient {
+            user_agent: Some("Firefox".into()),
+            ip: Some("10.0.0.1".into()),
+        };
+        store
+            .create_session("a1", 1, 100, 10_000, &browser)
+            .unwrap();
+        store
+            .create_session("a2", 1, 200, 10_000, &SessionClient::default())
+            .unwrap();
+        store
+            .create_session("a3", 1, 300, 10_000, &browser)
+            .unwrap();
+        store
+            .create_session("old", 1, 0, 50, &SessionClient::default())
+            .unwrap();
+        store
+            .create_session("b1", 2, 100, 10_000, &SessionClient::default())
+            .unwrap();
+
+        let list = store.user_sessions(1, "a2", 1_000).unwrap();
+        assert_eq!(list.len(), 3, "abgelaufene und fremde Sitzungen fehlen");
+        assert!(list[0].current, "aktuelle zuerst");
+        assert_eq!(list[1].created_ms, 300, "dann die zuletzt aktive");
+        assert_eq!(list[1].user_agent.as_deref(), Some("Firefox"));
+        assert_eq!(list[1].ip.as_deref(), Some("10.0.0.1"));
+        assert!(
+            list.iter()
+                .all(|s| s.id.len() == 16 && s.id.bytes().all(|b| b.is_ascii_hexdigit())),
+            "16 Hex-Zeichen"
+        );
+        let ids: std::collections::HashSet<_> = list.iter().map(|s| s.id.clone()).collect();
+        assert_eq!(ids.len(), 3, "eindeutige Kennungen");
+
+        let b1 = store.user_sessions(2, "", 1_000).unwrap()[0].id.clone();
+        assert_eq!(
+            store.delete_user_session(1, &b1, "a2").unwrap(),
+            None,
+            "fremde Sitzung"
+        );
+        assert!(store.session("b1", 1_000).unwrap().is_some());
+
+        let a1 = list
+            .iter()
+            .find(|s| s.created_ms == 100)
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(
+            store.delete_user_session(1, &a1, "a2").unwrap(),
+            Some(false)
+        );
+        assert_eq!(store.session("a1", 1_000).unwrap(), None);
+        let a2 = list[0].id.clone();
+        assert_eq!(store.delete_user_session(1, &a2, "a2").unwrap(), Some(true));
+
+        store
+            .create_session("a4", 1, 400, 10_000, &SessionClient::default())
+            .unwrap();
+        assert_eq!(
+            store.delete_other_sessions(1, "a4").unwrap(),
+            2,
+            "a3 und old"
+        );
+        assert!(store.session("a4", 1_000).unwrap().is_some());
+        assert!(
+            store.session("b1", 1_000).unwrap().is_some(),
+            "anderes Konto bleibt"
+        );
+    }
+
+    #[test]
+    fn accounts_and_guarded_delete() {
+        let (_d, mut store) = store();
+        let anna = store.create_user("anna", "h", 10).unwrap();
+        let ben = store.create_user("Ben", "h", 20).unwrap();
+        store
+            .create_session("a1", anna, 100, 10_000, &SessionClient::default())
+            .unwrap();
+        store
+            .create_session("a2", anna, 100, 10_000, &SessionClient::default())
+            .unwrap();
+        store.touch_session("a2", 500, 10_000).unwrap();
+        store
+            .create_session("x", anna, 0, 50, &SessionClient::default())
+            .unwrap();
+
+        let list = store.accounts(1_000).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            (
+                list[0].name.as_str(),
+                list[0].sessions,
+                list[0].last_seen_ms
+            ),
+            ("anna", 2, Some(500)),
+            "abgelaufene Sitzung zählt nicht"
+        );
+        assert_eq!((list[1].sessions, list[1].last_seen_ms), (0, None));
+
+        assert_eq!(
+            store.delete_other_user("nobody", anna).unwrap(),
+            DeleteUser::NotFound
+        );
+        assert_eq!(
+            store.delete_other_user("ANNA", anna).unwrap(),
+            DeleteUser::IsSelf
+        );
+        assert_eq!(
+            store.delete_other_user("ben", anna).unwrap(),
+            DeleteUser::Deleted
+        );
+        assert_eq!(store.user_by_id(ben).unwrap(), None);
+        // Nur noch ein Konto: auch von einer fremden Sitzung aus nicht löschbar.
+        assert_eq!(
+            store.delete_other_user("anna", ben).unwrap(),
+            DeleteUser::LastAccount
+        );
+    }
+
+    #[test]
+    fn migrates_v2_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("{SCHEMA_V1} {SCHEMA_V2} PRAGMA user_version = 2;"))
+                .unwrap();
+            conn.execute_batch(
+                "INSERT INTO users (name, password_hash, created_ms, password_changed_ms)
+                 VALUES ('anna', 'h', 0, 0);
+                 INSERT INTO sessions (token_hash, user_id, created_ms, last_seen_ms, expires_ms)
+                 VALUES ('t1', 1, 0, 0, 9999), ('t2', 1, 0, 0, 9999);",
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let list = store.user_sessions(1, "t1", 0).unwrap();
+        assert_eq!(list.len(), 2, "Sitzungen bleiben gültig");
+        assert!(
+            list.iter()
+                .all(|s| s.id.len() == 16 && s.user_agent.is_none())
+        );
+        assert_ne!(list[0].id, list[1].id);
     }
 }

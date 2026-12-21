@@ -1,10 +1,9 @@
-import { AlertTriangle, CircleCheck, KeyRound, LoaderCircle, LogOut } from "lucide-react";
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { KeyRound, LogOut, Settings } from "lucide-react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
-import { api, ApiError, type ApiUser } from "../data/api";
-import { errorText, MIN_PASSWORD_CHARS } from "../data/validation";
-import { Dialog, DialogBody, DialogFooter } from "./Dialog";
-import { Button, Notice, TextField } from "./ui";
+import type { ApiUser } from "../data/api";
+import { navigate, paths } from "../router";
+import { ChangePasswordDialog } from "./AccountDialogs";
 
 interface Props {
   user: ApiUser;
@@ -71,6 +70,9 @@ export function AccountMenu({ user, onSignOut }: Props) {
           <p className="truncate text-sm font-medium">{user.name}</p>
         </div>
         <div className="my-1 h-px bg-border" />
+        <MenuItem icon={Settings} onClick={() => choose(() => navigate(paths.settings()))}>
+          Einstellungen
+        </MenuItem>
         <MenuItem icon={KeyRound} onClick={() => choose(() => setPasswordOpen(true))}>
           Passwort ändern
         </MenuItem>
@@ -79,7 +81,7 @@ export function AccountMenu({ user, onSignOut }: Props) {
         </MenuItem>
       </div>
       <ChangePasswordDialog
-        user={user}
+        userName={user.name}
         open={passwordOpen}
         onClose={() => setPasswordOpen(false)}
       />
@@ -108,140 +110,5 @@ function MenuItem({
       <Icon className="size-4 text-fg-secondary" strokeWidth={1.75} aria-hidden="true" />
       {children}
     </button>
-  );
-}
-
-function ChangePasswordDialog({
-  user,
-  open,
-  onClose,
-}: {
-  user: ApiUser;
-  open: boolean;
-  onClose: () => void;
-}) {
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="Passwort ändern"
-      description="Andere Geräte und Browser werden dabei abgemeldet."
-    >
-      <ChangePasswordForm user={user} onClose={onClose} />
-    </Dialog>
-  );
-}
-
-type PasswordErrors = Partial<Record<"current" | "next" | "repeat" | "form", string>>;
-
-function ChangePasswordForm({ user, onClose }: { user: ApiUser; onClose: () => void }) {
-  const formId = useId();
-  const [current, setCurrent] = useState("");
-  const [next, setNext] = useState("");
-  const [repeat, setRepeat] = useState("");
-  const [errors, setErrors] = useState<PasswordErrors>({});
-  const [saving, setSaving] = useState(false);
-  const [done, setDone] = useState(false);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const found: PasswordErrors = {};
-    if (!current) found.current = "Bitte das aktuelle Passwort eingeben.";
-    if ([...next].length < MIN_PASSWORD_CHARS) {
-      found.next = `Mindestens ${MIN_PASSWORD_CHARS} Zeichen.`;
-    } else if (next === current) {
-      found.next = "Das neue Passwort muss sich vom aktuellen unterscheiden.";
-    } else if (repeat !== next) {
-      found.repeat = "Die Passwörter stimmen nicht überein.";
-    }
-    setErrors(found);
-    if (Object.keys(found).length > 0) return;
-
-    setSaving(true);
-    try {
-      await api.changePassword(current, next);
-      setDone(true);
-    } catch (err) {
-      const message = errorText(err);
-      if (err instanceof ApiError && err.status === 403) setErrors({ current: message });
-      else if (err instanceof ApiError && err.status === 400) setErrors({ next: message });
-      else setErrors({ form: message });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (done) {
-    return (
-      <>
-        <DialogBody>
-          <Notice tone="info" icon={CircleCheck}>
-            Passwort geändert. Alle anderen Sitzungen dieses Kontos wurden beendet.
-          </Notice>
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="primary" onClick={onClose} autoFocus>
-            Fertig
-          </Button>
-        </DialogFooter>
-      </>
-    );
-  }
-
-  return (
-    <>
-      <DialogBody>
-        <form id={formId} onSubmit={submit} noValidate className="flex flex-col gap-4">
-          {/* Damit Passwort-Manager das neue Passwort dem richtigen Konto zuordnen */}
-          <input
-            type="text"
-            name="username"
-            autoComplete="username"
-            value={user.name}
-            readOnly
-            hidden
-          />
-          <TextField
-            label="Aktuelles Passwort"
-            type="password"
-            autoComplete="current-password"
-            value={current}
-            onChange={(e) => setCurrent(e.target.value)}
-            error={errors.current}
-          />
-          <TextField
-            label="Neues Passwort"
-            type="password"
-            autoComplete="new-password"
-            value={next}
-            onChange={(e) => setNext(e.target.value)}
-            error={errors.next}
-            hint={`Mindestens ${MIN_PASSWORD_CHARS} Zeichen.`}
-          />
-          <TextField
-            label="Neues Passwort wiederholen"
-            type="password"
-            autoComplete="new-password"
-            value={repeat}
-            onChange={(e) => setRepeat(e.target.value)}
-            error={errors.repeat}
-          />
-          {errors.form && (
-            <Notice tone="danger" icon={AlertTriangle}>
-              {errors.form}
-            </Notice>
-          )}
-        </form>
-      </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
-          Abbrechen
-        </Button>
-        <Button variant="primary" type="submit" form={formId} disabled={saving}>
-          {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
-          Passwort ändern
-        </Button>
-      </DialogFooter>
-    </>
   );
 }

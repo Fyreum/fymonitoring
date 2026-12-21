@@ -117,6 +117,8 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
 - **Installer-Dateien** (ohne Login abrufbar, enthalten keine Geheimnisse): `/install.sh`, `/scout/config.toml` und `/scout/fyscout.service` sind einkompiliert, `/scout/<target>/fyscout` kommt aus `scout_dir` (Default `data_dir/scout`), damit Scout-Builds ohne neues Basecamp ausgetauscht werden können. Nur die drei bekannten Targets werden ausgeliefert.
 - **Login** (`crates/basecamp/src/auth.rs`): Konten in der Tabelle `users`, Passwörter als argon2id (Standardparameter, ~19 MiB; höchstens zwei Berechnungen parallel). Alle Konten sind gleichberechtigt.
   - **Sitzungen:** 32 Zufallsbytes als Cookie `fy_session` (`HttpOnly`, `SameSite=Strict`, `Secure` sobald ein Proxy `X-Forwarded-Proto: https` setzt). Die Datenbank kennt nur den SHA-256 des Tokens. Ablauf nach 30 Tagen ohne Aktivität, die Verlängerung wird höchstens stündlich geschrieben. Passwortwechsel beendet alle anderen Sitzungen des Kontos.
+  - **Sitzungsliste:** Jede Sitzung hat zusätzlich eine zufällige, nicht geheime `id` (8 Bytes hex), über die die Web-UI sie anzeigt und beendet; der Token-Hash verlässt die Datenbank nie. Gespeichert werden außerdem User-Agent (höchstens 512 Bytes) und IP beim Anmelden – hinter einem Proxy auf demselben Host (Verbindung von Loopback) der letzte Eintrag von `X-Forwarded-For`. Beides dient nur der Anzeige.
+  - **Konten in der Web-UI** (Einstellungen): Konten anlegen, löschen und deren Passwort neu setzen. Anlegen und Passwort setzen verlangen das eigene Passwort (zählt als Fehlversuch wie beim Login), damit ein erbeutetes Sitzungs-Cookie allein kein dauerhaftes Konto verschafft. Das eigene Konto lässt sich dort nicht löschen, das letzte nie; ein neu gesetztes Passwort beendet alle Sitzungen des Kontos.
   - **Erstes Konto:** Solange es keines gibt, schreibt das Basecamp einen Einrichtungscode (`XXXX-XXXX`) ins Log; die Web-UI verlangt ihn für die Einrichtung. Wer die UI zuerst erreicht, kann sie so nicht übernehmen. Alternativ `fybasecamp user add <name>`.
   - **CLI:** `fybasecamp user add|passwd|remove|list` arbeitet direkt auf der Datenbank, auch während das Basecamp läuft. Passwörter kommen verdeckt aus dem Terminal oder als erste Zeile von stdin.
   - **Schutz:** Ändernde Anfragen nur von derselben Origin (`Sec-Fetch-Site`, sonst `Origin` gegen `Host`). Höchstens 10 Fehlversuche (Login, Einrichtungscode, aktuelles Passwort) je IP bzw. IPv6-/64 in 15 min, danach 429 mit `Retry-After`. Unbekannte Benutzernamen kosten dieselbe Zeit wie falsche Passwörter. Alle Antworten tragen `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff` und `Referrer-Policy: same-origin`.
@@ -139,7 +141,15 @@ POST   /api/v1/auth/login            {"username", "password"} → setzt das Sitz
 POST   /api/v1/auth/setup            {"code", "username", "password"} → erstes Konto; 403 / 409
 POST   /api/v1/auth/logout           → 204, löscht die Sitzung
 POST   /api/v1/auth/password         {"current", "new"} → 204; beendet andere Sitzungen; 403 bei falschem Passwort
+GET    /api/v1/auth/sessions         → eigene gültige Sitzungen [{"id", "created_ms", "last_seen_ms", "expires_ms", "user_agent", "ip", "current"}]
+DELETE /api/v1/auth/sessions         → beendet alle anderen Sitzungen des Kontos; {"ended": n}
+DELETE /api/v1/auth/sessions/{id}    → beendet eine eigene Sitzung (204; die aktuelle wie Abmelden); 404
+GET    /api/v1/users                 → [{"name", "created_ms", "password_changed_ms", "sessions", "last_seen_ms", "current"}]
+POST   /api/v1/users                 {"name", "password", "current"} → 201; 403 eigenes Passwort falsch, 409 Name vergeben
+DELETE /api/v1/users/{name}          → 204; 409 für das eigene oder letzte Konto
+POST   /api/v1/users/{name}/password {"password", "current"} → 204; beendet alle Sitzungen des Kontos; 400 für das eigene
 GET    /api/v1/basecamp              → Build, Protokoll, Fingerprint, Abfragetakt, verfügbare Scout-Targets
+GET    /api/v1/basecamp/config       → Werte aus basecamp.toml (Pfad, listen, data_dir, scout_dir, Abfragetakt, Aufbewahrung), Datenbankgröße, bekannte Targets
 GET    /api/v1/scouts                → alle Scouts mit letztem Messwert und Disks
 POST   /api/v1/scouts                {"address", "fingerprint"?, "name"?, "tags"?} → 201 / 409
 GET    /api/v1/scouts/{id}
@@ -157,7 +167,9 @@ Alle Endpunkte außer den ersten vier verlangen eine Sitzung (sonst 401). Zeiten
 - Tailwind CSS v4; alle Farben als CSS-Variablen mit Hell- und Dunkel-Wert (siehe `DESIGN.md`, Quelle `web/src/styles.css`). Theme: Auto/Hell/Dunkel.
 - **uPlot** für Zeitreihen (~50 KB, flüssig bei 100 000+ Punkten); Sparklines ebenfalls uPlot, Gauges/Balken als eigenes SVG/CSS statt großer Chart-Bibliothek.
 - Daten kommen über `web/src/data/api.ts` aus der REST-API und werden im Abfragetakt des Basecamps nachgeladen (`usePolling` → `useFleet`/`useScoutDetail`, pausiert in Hintergrund-Tabs). Die Fensterbreite der Zeitreihe ist mindestens 1,5 Messintervalle, damit keine Lücken entstehen. Ist kein Basecamp erreichbar (z. B. `npm run dev` ohne Backend) oder steht `?demo` in der URL, zeigt die UI Demo-Daten.
-- Routing: eigener Mini-Router (`web/src/router.tsx`, History-API, ~80 Zeilen) für `/` und `/scouts/{id}`; das Basecamp liefert für unbekannte Pfade `index.html` aus. Zeiträume: 15 Min, 1 Std, 6 Std, 24 Std, 7 Tage — die Auswahl gilt seitenübergreifend.
+- Routing: eigener Mini-Router (`web/src/router.tsx`, History-API) für `/` (Übersicht), `/scouts` (Verwaltung), `/scouts/{id}` (Details) und `/settings`; das Basecamp liefert für unbekannte Pfade `index.html` aus. Zeiträume: 15 Min, 1 Std, 6 Std, 24 Std, 7 Tage — die Auswahl gilt seitenübergreifend.
+  - Filter und Sortierung der Scout-Verwaltung stehen in der Query, z. B. `/scouts?status=warning&tags=prod,db&q=web&sort=cpu&dir=desc` (`sort`: `name|status|cpu|mem|disk|load|version|seen`; Defaults fehlen). Änderungen ersetzen den History-Eintrag, damit „Zurück“ nicht jede Filteränderung durchläuft, die Ansicht aber Neuladen und Zurück übersteht.
+  - Das Ziel des Zurück-Links einer Detailseite liegt im History-Eintrag (`history.state.back`): von der Übersicht „Übersicht“, von der Verwaltung „Scouts“ samt Filtern, bei direktem Aufruf „Scouts“.
 - Dialoge mit dem nativen `<dialog>` (Fokusfalle, Escape, Top-Layer gratis). Erst wenn Filterzustand in der URL, Caching über Seiten hinweg oder sortierbare Großtabellen nötig werden, lohnen TanStack Router/Query/Table.
 - Schriften selbst gehostet (`@fontsource-variable/inter`, `…/jetbrains-mono`), da das Basecamp evtl. ohne Internet läuft.
 - PWA-Manifest, damit sich das Basecamp auf dem Handy installieren lässt.

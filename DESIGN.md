@@ -115,6 +115,7 @@ Regeln: Linien 1.5 px; Flächen als Verlauf von 28 % → 0 % der Serienfarbe; nu
 ### Navigation
 - Desktop: sticky Top-Bar, Höhe 60 px, `bg`, 1 px `border` unten. Links Logo-Kachel (`primary`, Radius 10) + Wortmarke, Mitte Nav-Pills (aktiv: `surface-raised` + `fg`, inaktiv: `fg-secondary`), rechts Suche und Theme-Umschalter.
 - Mobil: Nav-Pills wandern in eine schwebende Bottom-Tab-Bar (`surface`, Radius 20, 12 px Abstand zum Rand, 1 px `border`); aktives Icon `fg`, inaktiv `fg-muted`. Safe-Areas beachten.
+- Aktiv ist der Bereich der aktuellen Seite: Scout-Detailseiten gehören zu „Scouts“ (`aria-current="true"`, auf der Seite selbst `"page"`).
 
 ### Buttons (Pills, Höhe 36 px kompakt / 40 px Standard, 14 px / 500)
 | Variante | Hintergrund | Text | Rahmen |
@@ -141,14 +142,25 @@ Titel + Untertitel links, Aktionen rechts; darunter Chart; Legende als Mono-Zeil
 - Mobil: jede Zeile wird zur Karte (`surface-raised`, Radius `tile`).
 - **Nutzungsbalken:** Höhe 6 px, Track `surface-raised`, Füllung je Schwellenwert neutral (`fg-secondary`) → `warning` → `danger`, Wert rechts in Mono.
 
+### Scout-Verwaltung (Seite „Scouts“)
+Kopf wie die Übersicht (Eyebrow mit Anzahl, H1, rechts „Scout hinzufügen“ als Primary). Eine Karte mit Filter-Leiste: Status-Chips und Suchfeld, darunter Tag-Chips (Mono, Mehrfachauswahl, Scouts müssen alle gewählten Tags tragen; Zähler = Treffer, wenn der Tag dazukommt) und eine Zeile mit Trefferzahl und „Filter zurücksetzen“ (Ghost).
+- Desktop: Tabelle wie die Scout-Liste, Spalten Scout, Status (Badge), CPU, RAM, Disk (vollste, Mountpoint in Mono darunter), Load (`1,33 / 4` Kerne), Version, Zuletzt, Tags. Spaltenköpfe sind Sortier-Buttons im Eyebrow-Stil; die aktive Spalte in `fg` mit Pfeil, `aria-sort` am `th`. Unter `lg` entfallen Status (nur Punkt) und Load, unter `xl` die Tags.
+- Mobil: Sortierauswahl (Pill-Select + Richtungs-Button in `surface-raised`) über Karten wie in der Scout-Liste, zusätzlich Load und Tags (Tag-Pills dort in `surface`, weil die Karte schon `surface-raised` ist).
+
+### Einstellungen
+H1 mit Eyebrow „Angemeldet als …“. Desktop (`lg`): links eine sticky Abschnittsliste (200 px, Einträge als Pills mit Icon, Hover `surface-hover`), rechts die Abschnitte als Karten bis 880 px Breite; mobil nur die Karten. Abschnitte: Konto, Sitzungen, Konten, Basecamp, Darstellung.
+- Listen (Sitzungen, Konten): randlose Zeilen mit Haarlinie, links ein 36-px-Kreis (`surface-raised`, Geräte-Icon bzw. Initiale), Name mit kleinem Badge („Diese Sitzung“ in Success, „Angemeldet“ neutral), darunter eine Meta-Zeile, deren Teile durch `·` in `fg-muted` getrennt sind; Aktionen rechts als Ghost bzw. Ghost-Danger (mobil nur Icon).
+- Werte aus der Konfiguration als Definitionsliste (mobil zweispaltig, Pfade ganz breit), darunter der Schlüssel klein in `fg-muted` („basecamp.toml: `retention_days`“) – lesbar, nicht änderbar. Fingerprint als Kopierblock.
+- Aktionen für andere Konten verlangen im Dialog das eigene Passwort, abgesetzt durch eine Trennlinie unter den Feldern für das andere Konto.
+
 ### Scout-Detailseite
-Zurück-Link („Übersicht“) über dem Kopf; Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt.
+Zurück-Link über dem Kopf („Scouts“ samt Filtern bzw. „Übersicht“, je nach Herkunft); Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt.
 
 ### Anmeldung
 Eigene Seite ohne Navigation: Logo und Farbschema oben, darunter eine Karte (max. 400 px, Innenabstand 24 px) mit Titel (20 px / 600), kurzem Text, Feldern und vollbreitem Primary-Button. Fehler als Fehler-Hinweis über dem Button, Hinweise zur CLI klein in `fg-muted`. Desktop vertikal zentriert, mobil oben.
 
 ### Kontomenü
-Rechts neben dem Farbschema: Initiale in einem 36-px-Kreis (`surface-raised`). Öffnet ein Popover (`surface`, 1 px `border`, Radius `tile`, Overlay-Schatten, 256 px breit) mit „Angemeldet als“, Trennlinie und Einträgen (Höhe 40, Icon in `fg-secondary`, Hover `surface-hover`).
+Rechts neben dem Farbschema: Initiale in einem 36-px-Kreis (`surface-raised`). Öffnet ein Popover (`surface`, 1 px `border`, Radius `tile`, Overlay-Schatten, 256 px breit) mit „Angemeldet als“, Trennlinie und Einträgen „Einstellungen“, „Passwort ändern“, „Abmelden“ (Höhe 40, Icon in `fg-secondary`, Hover `surface-hover`).
 
 ### Filter-Leiste
 Suchfeld (`surface-sunken`, Radius Pill, Höhe 36, Lupe links) + Filter-Chips (Outline-Pill; aktiv `surface-raised` + `fg`, Zähler in Mono).

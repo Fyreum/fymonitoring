@@ -49,7 +49,10 @@ import {
   formatRate,
   formatRelative,
 } from "../format";
-import { Link, navigate, paths } from "../router";
+import { Link, navigate, paths, useBackTarget, type BackTarget } from "../router";
+
+/** Ohne Herkunft (direkter Aufruf) führt der Zurück-Link zur Scout-Verwaltung. */
+const BACK_DEFAULT: BackTarget = { to: paths.scouts(), label: "Scouts" };
 
 interface Props {
   mode: Mode;
@@ -89,13 +92,14 @@ export function ScoutDetailPage({ mode, id, range, onRangeChange }: Props) {
 }
 
 function BackLink() {
+  const back = useBackTarget(BACK_DEFAULT);
   return (
     <Link
-      to={paths.overview()}
+      to={back.to}
       className="inline-flex w-fit items-center gap-1.5 rounded-full text-[13px] font-medium text-fg-secondary hover:text-fg"
     >
       <ArrowLeft className="size-4" aria-hidden="true" />
-      Übersicht
+      {back.label}
     </Link>
   );
 }
@@ -105,7 +109,7 @@ function NotFound() {
     <Card className="mt-4 flex flex-col items-start gap-2">
       <h1 className="text-[17px] font-semibold">Scout nicht gefunden</h1>
       <p className="text-sm text-fg-secondary">
-        Vielleicht wurde er inzwischen entfernt. Alle eingetragenen Scouts stehen in der Übersicht.
+        Vielleicht wurde er inzwischen entfernt. Alle eingetragenen Scouts stehen unter „Scouts“.
       </p>
     </Card>
   );
@@ -163,6 +167,7 @@ function DetailView({
   const status = scoutStatus(scout, nowMs);
   const demo = mode.kind === "demo";
   const [dialog, setDialog] = useState<"edit" | "remove" | null>(null);
+  const back = useBackTarget(BACK_DEFAULT);
 
   const charts = useMemo(() => {
     const { t } = series;
@@ -350,7 +355,7 @@ function DetailView({
         detail={detail}
         basecampFingerprint={mode.kind === "live" ? mode.info.fingerprint : null}
         demo={demo}
-        onRemoved={() => navigate(paths.overview(), { replace: true })}
+        onRemoved={() => navigate(back.to, { replace: true })}
       />
     </>
   );

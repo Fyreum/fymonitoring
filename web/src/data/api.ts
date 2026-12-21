@@ -22,6 +22,47 @@ export interface ApiBasecamp {
   scout_targets: string[];
 }
 
+/** `GET /api/v1/basecamp/config`: Werte aus `basecamp.toml`, nur lesbar */
+export interface ApiBasecampConfig {
+  config_path: string;
+  /** false: Datei fehlt, es gelten die Defaults */
+  config_file: boolean;
+  listen: string;
+  data_dir: string;
+  scout_dir: string;
+  poll_interval_secs: number;
+  retention_days: number;
+  /** Datenbank samt WAL; null, wenn nicht lesbar */
+  database_bytes: number | null;
+  /** Alle Targets, die der Installer kennt */
+  known_scout_targets: string[];
+}
+
+/** Ein Konto der Web-UI (`GET /api/v1/users`) */
+export interface ApiAccount {
+  name: string;
+  created_ms: number;
+  password_changed_ms: number;
+  /** Gültige Sitzungen */
+  sessions: number;
+  last_seen_ms: number | null;
+  /** Das angemeldete Konto selbst */
+  current: boolean;
+}
+
+/** Eine Sitzung des angemeldeten Kontos (`GET /api/v1/auth/sessions`) */
+export interface ApiSessionEntry {
+  /** Zufällige, nicht geheime Kennung */
+  id: string;
+  created_ms: number;
+  /** Wird höchstens stündlich aktualisiert */
+  last_seen_ms: number;
+  expires_ms: number;
+  user_agent: string | null;
+  ip: string | null;
+  current: boolean;
+}
+
 interface ApiDisk {
   mount: string;
   fs_type: string;
@@ -111,6 +152,8 @@ interface RequestOptions {
 export const UNAUTHORIZED_EVENT = "fy:unauthorized";
 
 const AUTH_PATH = "/api/v1/auth/";
+/** Hier bedeutet 401 „falsche Anmeldedaten“, nicht „Sitzung abgelaufen“. */
+const PUBLIC_AUTH = ["session", "login", "setup", "logout"].map((p) => AUTH_PATH + p);
 
 /** JSON-Anfrage; Fehlertexte des Basecamps (`{"error": …}`) landen in der ApiError. */
 async function request<T>(path: string, { method = "GET", body, signal }: RequestOptions = {}) {
@@ -127,7 +170,7 @@ async function request<T>(path: string, { method = "GET", body, signal }: Reques
   const data: unknown = isJson ? await res.json() : undefined;
   if (!res.ok) {
     // Ein falsches Passwort beim Login ist auch 401, aber kein Grund zum Abmelden.
-    if (res.status === 401 && !path.startsWith(AUTH_PATH)) {
+    if (res.status === 401 && !PUBLIC_AUTH.includes(path)) {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     }
     const message =
@@ -177,6 +220,26 @@ export const api = {
   changePassword: (current: string, next: string) =>
     request<void>(`${AUTH_PATH}password`, { method: "POST", body: { current, new: next } }),
   basecamp: (signal?: AbortSignal) => request<ApiBasecamp>("/api/v1/basecamp", { signal }),
+  basecampConfig: (signal?: AbortSignal) =>
+    request<ApiBasecampConfig>("/api/v1/basecamp/config", { signal }),
+  users: (signal?: AbortSignal) => request<ApiAccount[]>("/api/v1/users", { signal }),
+  /** `current`: Passwort des angemeldeten Kontos zur Bestätigung */
+  addUser: (name: string, password: string, current: string) =>
+    request<ApiAccount>("/api/v1/users", { method: "POST", body: { name, password, current } }),
+  deleteUser: (name: string) =>
+    request<void>(`/api/v1/users/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  /** Setzt das Passwort eines anderen Kontos und beendet dessen Sitzungen. */
+  resetPassword: (name: string, password: string, current: string) =>
+    request<void>(`/api/v1/users/${encodeURIComponent(name)}/password`, {
+      method: "POST",
+      body: { password, current },
+    }),
+  sessions: (signal?: AbortSignal) =>
+    request<ApiSessionEntry[]>(`${AUTH_PATH}sessions`, { signal }),
+  endSession: (id: string) =>
+    request<void>(`${AUTH_PATH}sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  /** Beendet alle Sitzungen des Kontos außer der eigenen. */
+  endOtherSessions: () => request<{ ended: number }>(`${AUTH_PATH}sessions`, { method: "DELETE" }),
   scouts: (signal?: AbortSignal) => request<ApiScout[]>("/api/v1/scouts", { signal }),
   scout: (id: number, signal?: AbortSignal) =>
     request<ApiScout>(`/api/v1/scouts/${id}`, { signal }),
@@ -213,6 +276,7 @@ function toScout(s: ApiScout, series: ApiSeries): Scout {
     tags: s.tags,
     lastSeenMs: s.last_contact_ms,
     error: s.last_error,
+    load1: s.latest?.load1 ?? null,
     cores: s.latest?.cores ?? 0,
     memTotalBytes: s.latest?.mem_total ?? 0,
     disks: s.disks.map((d) => ({

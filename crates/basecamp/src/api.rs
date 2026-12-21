@@ -10,12 +10,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::header::RETRY_AFTER;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router, middleware};
 use fy_protocol::{Build, DEFAULT_SCOUT_PORT, Fingerprint, PROTOCOL_VERSION};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::accounts;
 use crate::auth::{self, Auth};
+use crate::config::Config;
 use crate::poller::Pollers;
 use crate::store::{Db, DiskBucket, ScoutPatch, ScoutView};
 use crate::{BUILD, log, now_ms};
@@ -27,6 +29,9 @@ pub struct ApiState {
     pub poll_interval_secs: u32,
     pub scout_dir: PathBuf,
     pub auth: Auth,
+    /// Geladene Konfiguration und ihr Pfad, für die Anzeige unter „Einstellungen“
+    pub config: Config,
+    pub config_path: PathBuf,
 }
 
 type Shared = Arc<ApiState>;
@@ -44,6 +49,21 @@ pub fn router(state: Shared) -> Router {
         .route("/api/v1/scouts/{id}/poll", post(poll_now))
         .route("/api/v1/series", get(series))
         .route("/api/v1/auth/password", post(auth::change_password))
+        .route("/api/v1/basecamp/config", get(accounts::basecamp_config))
+        .route(
+            "/api/v1/users",
+            get(accounts::list_users).post(accounts::add_user),
+        )
+        .route("/api/v1/users/{name}", delete(accounts::delete_user))
+        .route(
+            "/api/v1/users/{name}/password",
+            post(accounts::reset_password),
+        )
+        .route(
+            "/api/v1/auth/sessions",
+            get(accounts::list_sessions).delete(accounts::end_other_sessions),
+        )
+        .route("/api/v1/auth/sessions/{id}", delete(accounts::end_session))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,

@@ -83,6 +83,8 @@ fybasecamp user list
 fybasecamp user remove <name>
 ```
 
+In der Web-UI unter **Einstellungen** lassen sich weitere Konten anlegen, löschen und deren Passwörter neu setzen (bestätigt mit dem eigenen Passwort), die eigenen Sitzungen einzeln oder alle anderen abmelden und die Werte aus `basecamp.toml` samt Fingerprint nachlesen. Geändert wird die Konfiguration in der Datei; sie gilt nach einem Neustart.
+
 Ohne `--config` sucht `fybasecamp` die Konfiguration in `$FYBASECAMP_CONFIG`, `./basecamp.toml` und `/etc/fybasecamp/basecamp.toml`. Als root angelegte Dateien übergibt es dem Besitzer des Datenverzeichnisses.
 
 ### Zugriff von außen

@@ -9,7 +9,7 @@ import {
   type ScoutStatus,
 } from "../data/model";
 import { formatRelative } from "../format";
-import { Link, navigate, paths } from "../router";
+import { Link, navigate, paths, type BackTarget } from "../router";
 import { Button, Card, Chip, StatusBadge, StatusDot, statusLabel, UsageBar } from "./ui";
 
 export type StatusFilter = "all" | ScoutStatus;
@@ -33,7 +33,10 @@ interface Props {
   onAdd: () => void;
 }
 
-const STATUS_FILTERS: StatusFilter[] = ["all", "online", "warning", "critical", "offline"];
+export const STATUS_FILTERS: StatusFilter[] = ["all", "online", "warning", "critical", "offline"];
+
+/** Von der Übersicht aus führt der Zurück-Link der Detailseite wieder hierher. */
+const BACK_TO_OVERVIEW: BackTarget = { to: paths.overview(), label: "Übersicht" };
 
 export function ScoutList({
   rows,
@@ -95,7 +98,7 @@ export function ScoutList({
   );
 }
 
-function SearchField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function SearchField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <label className="relative flex h-9 w-full items-center sm:w-64">
       <Search
@@ -164,7 +167,7 @@ function ScoutTable({ rows, nowMs, latestBuild }: { rows: ScoutRow[] } & RowCont
                 // Ganze Zeile klickbar; Tastatur und Screenreader nutzen den Link im Namen.
                 onClick={(e) => {
                   if ((e.target as Element).closest("a, button")) return;
-                  navigate(paths.scout(scout.id));
+                  navigate(paths.scout(scout.id), { back: BACK_TO_OVERVIEW });
                 }}
                 className="cursor-pointer border-t border-border transition-colors duration-150 hover:bg-surface-hover"
               >
@@ -174,6 +177,7 @@ function ScoutTable({ rows, nowMs, latestBuild }: { rows: ScoutRow[] } & RowCont
                     <div className="min-w-0">
                       <Link
                         to={paths.scout(scout.id)}
+                        back={BACK_TO_OVERVIEW}
                         className="block truncate font-medium text-fg hover:underline"
                       >
                         {scout.name}
@@ -232,6 +236,7 @@ function ScoutCard({ scout, status, nowMs, latestBuild }: ScoutRow & RowContext)
     <li>
       <Link
         to={paths.scout(scout.id)}
+        back={BACK_TO_OVERVIEW}
         aria-label={`${scout.name}, ${statusLabel(status)}`}
         className="flex flex-col gap-3 rounded-tile bg-surface-raised p-4 transition-colors duration-150 active:bg-surface-hover"
       >
@@ -266,7 +271,7 @@ function ScoutCard({ scout, status, nowMs, latestBuild }: ScoutRow & RowContext)
   );
 }
 
-function Tags({ tags }: { tags: string[] }) {
+export function Tags({ tags }: { tags: string[] }) {
   return (
     <div className="flex flex-wrap gap-1">
       {tags.map((t) => (
@@ -281,7 +286,7 @@ function Tags({ tags }: { tags: string[] }) {
   );
 }
 
-function ScoutError({ scout }: { scout: Scout }) {
+export function ScoutError({ scout }: { scout: Scout }) {
   if (!scout.error) return null;
   return (
     <div title={scout.error} className="mt-0.5 truncate text-xs text-danger-fg">
@@ -290,12 +295,12 @@ function ScoutError({ scout }: { scout: Scout }) {
   );
 }
 
-function LastSeen({ scout, nowMs }: { scout: Scout; nowMs: number }) {
+export function LastSeen({ scout, nowMs }: { scout: Scout; nowMs: number }) {
   if (scout.lastSeenMs == null) return <span>nie</span>;
   return <span>{formatRelative(scout.lastSeenMs, nowMs)}</span>;
 }
 
-function Version({ scout, latestBuild }: { scout: Scout; latestBuild: number | null }) {
+export function Version({ scout, latestBuild }: { scout: Scout; latestBuild: number | null }) {
   if (scout.build == null) {
     return (
       <span className="inline-flex rounded-full bg-surface-raised px-2 py-0.5 font-mono text-xs text-fg-muted">

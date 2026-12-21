@@ -7,6 +7,8 @@ import { useSession } from "./data/basecamp";
 import type { Range } from "./data/ranges";
 import { Overview } from "./pages/Overview";
 import { ScoutDetailPage } from "./pages/ScoutDetail";
+import { ScoutsPage } from "./pages/Scouts";
+import { SettingsPage } from "./pages/Settings";
 import { SignInPage } from "./pages/SignIn";
 import { Link, paths, useRoute } from "./router";
 
@@ -19,6 +21,8 @@ export function App() {
   const signedOut = session.kind === "signedOut";
   useEffect(() => {
     if (signedOut) document.title = "Anmelden · FyMonitoring";
+    else if (route.page === "scouts") document.title = "Scouts · FyMonitoring";
+    else if (route.page === "settings") document.title = "Einstellungen · FyMonitoring";
     else if (route.page !== "scout") document.title = "FyMonitoring";
   }, [route.page, signedOut]);
 
@@ -45,6 +49,14 @@ export function App() {
       <main className="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 pt-6 sm:gap-4 sm:px-6 sm:pt-8 lg:px-8">
         {route.page === "overview" && (
           <Overview mode={mode} range={range} onRangeChange={setRange} />
+        )}
+        {route.page === "scouts" && <ScoutsPage mode={mode} />}
+        {route.page === "settings" && (
+          <SettingsPage
+            mode={mode}
+            user={session.kind === "live" ? session.user : null}
+            onSignOut={signOut}
+          />
         )}
         {route.page === "scout" && (
           <ScoutDetailPage
