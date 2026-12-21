@@ -144,6 +144,12 @@ Titel + Untertitel links, Aktionen rechts; darunter Chart; Legende als Mono-Zeil
 ### Scout-Detailseite
 Zurück-Link („Übersicht“) über dem Kopf; Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt.
 
+### Anmeldung
+Eigene Seite ohne Navigation: Logo und Farbschema oben, darunter eine Karte (max. 400 px, Innenabstand 24 px) mit Titel (20 px / 600), kurzem Text, Feldern und vollbreitem Primary-Button. Fehler als Fehler-Hinweis über dem Button, Hinweise zur CLI klein in `fg-muted`. Desktop vertikal zentriert, mobil oben.
+
+### Kontomenü
+Rechts neben dem Farbschema: Initiale in einem 36-px-Kreis (`surface-raised`). Öffnet ein Popover (`surface`, 1 px `border`, Radius `tile`, Overlay-Schatten, 256 px breit) mit „Angemeldet als“, Trennlinie und Einträgen (Höhe 40, Icon in `fg-secondary`, Hover `surface-hover`).
+
 ### Filter-Leiste
 Suchfeld (`surface-sunken`, Radius Pill, Höhe 36, Lupe links) + Filter-Chips (Outline-Pill; aktiv `surface-raised` + `fg`, Zähler in Mono).
 

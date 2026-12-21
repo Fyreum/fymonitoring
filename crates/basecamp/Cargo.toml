@@ -21,6 +21,9 @@ tokio = { version = "1.55.0", default-features = false, features = ["macros", "n
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 http-body-util = "0.1"
+argon2 = "0.6.0"
+rpassword = "7.5.5"
+ring = "0.17.14"
 
 [dev-dependencies]
 tempfile = "3.27.0"

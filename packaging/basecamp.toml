@@ -1,7 +1,8 @@
 # FyMonitoring Basecamp – Konfiguration
 
-# Web-UI und REST-API. Es gibt noch keinen Login: nur lokal binden oder einen
-# Reverse-Proxy mit Authentifizierung (z. B. Caddy mit basicauth) vorschalten.
+# Web-UI und REST-API (mit Login, aber ohne eigenes HTTPS). Für Zugriff von
+# außen lokal binden lassen und einen Reverse-Proxy mit HTTPS vorschalten,
+# z. B. Caddy: `basecamp.example { reverse_proxy 127.0.0.1:8080 }`.
 listen = "127.0.0.1:8080"
 
 # Datenbank, Zertifikat und Schlüssel des Basecamps.

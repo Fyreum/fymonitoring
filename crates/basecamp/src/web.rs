@@ -1,7 +1,7 @@
 //! Ausliefern der Web-UI. Release-Builds betten `web/dist` ins Binary ein; Debug-Builds
 //! lesen die Dateien zur Laufzeit von der Platte (nach `npm run build` kein Neukompilieren nötig).
 
-use axum::http::{StatusCode, Uri, header};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::response::{Html, IntoResponse, Response};
 use rust_embed::Embed;
 
@@ -40,4 +40,24 @@ pub async fn static_files(uri: Uri) -> Response {
         Some(index) => ([(header::CACHE_CONTROL, "no-cache")], Html(index.data)).into_response(),
         None => Html(NOT_BUILT).into_response(),
     }
+}
+
+/// Für alle Antworten: nicht in fremde Seiten einbetten (Clickjacking auf das Login),
+/// keine MIME-Raterei, Referrer nur an die eigene Origin.
+pub async fn security_headers(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("same-origin"),
+    );
+    response
 }

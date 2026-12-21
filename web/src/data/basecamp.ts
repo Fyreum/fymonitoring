@@ -1,34 +1,82 @@
-// Erkennt beim Start, ob ein Basecamp erreichbar ist. Ohne Basecamp (z. B. `npm run dev` ohne
-// Backend) oder mit `?demo` in der URL zeigt die UI Demo-Daten.
+// Erkennt beim Start, ob ein Basecamp erreichbar ist und ob eine Sitzung besteht. Ohne Basecamp
+// (z. B. `npm run dev` ohne Backend) oder mit `?demo` in der URL zeigt die UI Demo-Daten.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { api, type ApiBasecamp } from "./api";
+import { api, UNAUTHORIZED_EVENT, type ApiBasecamp, type ApiUser } from "./api";
 
+/** Was die Seiten brauchen: Demo-Daten oder das Basecamp, mit dem sie sprechen. */
 export type Mode = { kind: "loading" } | { kind: "demo" } | { kind: "live"; info: ApiBasecamp };
+
+export type SignedOutReason = "expired" | "signedOut";
+
+export type Session =
+  | { kind: "loading" }
+  | { kind: "demo" }
+  /** Basecamp erreichbar, aber nicht angemeldet; ohne Konto zeigt die UI die Einrichtung. */
+  | { kind: "signedOut"; setupRequired: boolean; reason?: SignedOutReason }
+  | { kind: "live"; info: ApiBasecamp; user: ApiUser };
 
 function demoForced(): boolean {
   return new URLSearchParams(window.location.search).has("demo");
 }
 
-export function useBasecamp(): Mode {
-  const [mode, setMode] = useState<Mode>(() =>
+export function useSession() {
+  const [session, setSession] = useState<Session>(() =>
     demoForced() ? { kind: "demo" } : { kind: "loading" },
   );
+
+  const enter = useCallback(async (user: ApiUser, signal?: AbortSignal) => {
+    const info = await api.basecamp(signal);
+    setSession({ kind: "live", info, user });
+  }, []);
 
   useEffect(() => {
     if (demoForced()) return;
     const abort = new AbortController();
-    api.basecamp(abort.signal).then(
-      (info) => setMode({ kind: "live", info }),
-      () => {
-        if (!abort.signal.aborted) setMode({ kind: "demo" });
-      },
-    );
+    api
+      .session(abort.signal)
+      .then((s) =>
+        s.user
+          ? enter(s.user, abort.signal)
+          : setSession({ kind: "signedOut", setupRequired: s.setup_required }),
+      )
+      .catch(() => {
+        if (!abort.signal.aborted) setSession({ kind: "demo" });
+      });
     return () => abort.abort();
+  }, [enter]);
+
+  // Sitzung abgelaufen oder auf dem Server beendet (z. B. `fybasecamp user passwd`).
+  useEffect(() => {
+    const expire = () =>
+      setSession((s) =>
+        s.kind === "live" ? { kind: "signedOut", setupRequired: false, reason: "expired" } : s,
+      );
+    window.addEventListener(UNAUTHORIZED_EVENT, expire);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, expire);
   }, []);
 
-  return mode;
+  const signOut = useCallback(async () => {
+    try {
+      await api.logout();
+    } finally {
+      setSession({ kind: "signedOut", setupRequired: false, reason: "signedOut" });
+    }
+  }, []);
+
+  // Stabil, solange sich die Sitzung nicht ändert – Seiten hängen ihr Nachladen daran.
+  const mode = useMemo<Mode>(
+    () =>
+      session.kind === "live"
+        ? { kind: "live", info: session.info }
+        : session.kind === "demo"
+          ? { kind: "demo" }
+          : { kind: "loading" },
+    [session],
+  );
+
+  return { session, mode, signedIn: enter, signOut };
 }
 
 /** Nachladetakt im Live-Betrieb: der Abfragetakt des Basecamps, mindestens 5 s. */

@@ -13,6 +13,14 @@ fy-tls = { path = "crates/tls" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Passwort-Hashing (argon2) ist unoptimiert ~20× langsamer – auch im Debug-Build optimieren,
+# sonst dauert jedes Login im Entwicklungsbetrieb Sekunden.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 # Der Scout soll klein und sparsam sein.
 [profile.release]
 opt-level = "s"

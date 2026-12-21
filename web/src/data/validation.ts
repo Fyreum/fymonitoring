@@ -20,6 +20,9 @@ export function normalizeFingerprint(raw: string): { value?: string; error?: str
   return { value: `sha256:${hex}` };
 }
 
+/** Muss zu `MIN_PASSWORD_CHARS` in crates/basecamp/src/auth.rs passen. */
+export const MIN_PASSWORD_CHARS = 8;
+
 export function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

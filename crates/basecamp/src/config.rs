@@ -9,8 +9,8 @@ pub const DEFAULT_CONFIG_PATH: &str = "basecamp.toml";
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Adresse der Web-UI und REST-API. Default nur lokal erreichbar, solange es keinen
-    /// Login gibt – für Zugriff von außen einen Reverse-Proxy mit Authentifizierung vorschalten.
+    /// Adresse der Web-UI und REST-API. Default nur lokal erreichbar: Das Basecamp spricht kein
+    /// HTTPS, für Zugriff von außen gehört ein Reverse-Proxy mit HTTPS davor.
     pub listen: SocketAddr,
     /// Ablage für Datenbank, Zertifikat und Schlüssel.
     pub data_dir: PathBuf,

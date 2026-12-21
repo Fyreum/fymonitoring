@@ -1,4 +1,5 @@
-//! Dauerhafter Speicher des Basecamps (SQLite): Scouts, Messwerte und Disk-Belegung.
+//! Dauerhafter Speicher des Basecamps (SQLite): Scouts, Messwerte, Disk-Belegung sowie
+//! Konten und Sitzungen der Web-UI.
 //!
 //! Messwerte sind über `(scout_id, ts_ms)` eindeutig. Doppelt gelieferte Seiten
 //! (z. B. wenn ein Ack verloren ging) werden dadurch ignoriert, und eine Neuinstallation
@@ -15,7 +16,7 @@ use serde::Serialize;
 pub use rusqlite::Error;
 pub type Result<T> = std::result::Result<T, Error>;
 
-const SCHEMA_VERSION: i32 = 1;
+const SCHEMA_VERSION: i32 = 2;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE scouts (
@@ -73,6 +74,32 @@ CREATE TABLE disk_samples (
     PRIMARY KEY (scout_id, ts_ms, mount)
 ) STRICT, WITHOUT ROWID;
 ";
+
+/// Konten der Web-UI. Sitzungen speichern nur den SHA-256 des Tokens, damit ein Blick in die
+/// Datenbank (z. B. ein Backup) keine gültigen Sitzungen preisgibt.
+const SCHEMA_V2: &str = "
+CREATE TABLE users (
+    id                  INTEGER PRIMARY KEY,
+    name                TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    -- argon2id im PHC-Format
+    password_hash       TEXT NOT NULL,
+    created_ms          INTEGER NOT NULL,
+    password_changed_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE sessions (
+    token_hash   TEXT PRIMARY KEY,
+    user_id      INTEGER NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    created_ms   INTEGER NOT NULL,
+    last_seen_ms INTEGER NOT NULL,
+    expires_ms   INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+
+CREATE INDEX sessions_by_user ON sessions (user_id);
+";
+
+/// Schema-Schritte in Reihenfolge; Index + 1 = `user_version` danach.
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [SCHEMA_V1, SCHEMA_V2];
 
 /// SQLite speichert nur i64; Byte-Zähler passen praktisch immer hinein.
 fn i(v: u64) -> i64 {
@@ -186,14 +213,16 @@ impl Store {
             "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -16000;",
         )?;
         let version: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version < 1 {
-            conn.execute_batch(&format!(
-                "BEGIN; {SCHEMA_V1} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"
-            ))?;
-        } else if version > SCHEMA_VERSION {
+        if version > SCHEMA_VERSION {
             return Err(Error::InvalidParameterName(format!(
                 "Datenbank-Schema {version} ist neuer als dieses Basecamp ({SCHEMA_VERSION})"
             )));
+        }
+        for (step, sql) in MIGRATIONS.iter().enumerate().skip(version.max(0) as usize) {
+            let next = step + 1;
+            conn.execute_batch(&format!(
+                "BEGIN; {sql} PRAGMA user_version = {next}; COMMIT;"
+            ))?;
         }
         Ok(Store { conn })
     }
@@ -558,6 +587,195 @@ impl Store {
     }
 }
 
+/// Ein Konto der Web-UI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub password_hash: String,
+    pub created_ms: i64,
+}
+
+/// Eine gültige Sitzung samt Konto.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionUser {
+    pub user_id: i64,
+    pub name: String,
+    pub last_seen_ms: i64,
+}
+
+impl Store {
+    pub fn user_count(&self) -> Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+    }
+
+    /// Legt ein Konto an; ein vergebener Name (Groß-/Kleinschreibung egal) ist ein
+    /// `ConstraintViolation`.
+    pub fn create_user(&self, name: &str, password_hash: &str, now_ms: i64) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO users (name, password_hash, created_ms, password_changed_ms)
+             VALUES (?1, ?2, ?3, ?3)",
+            params![name, password_hash, now_ms],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Legt das erste Konto an – aber nur, solange es noch keines gibt (Einrichtung über die
+    /// Web-UI, während parallel jemand `fybasecamp user add` ausführen könnte).
+    pub fn create_first_user(
+        &mut self,
+        name: &str,
+        password_hash: &str,
+        now_ms: i64,
+    ) -> Result<Option<i64>> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let count: i64 = tx.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
+        if count > 0 {
+            return Ok(None);
+        }
+        tx.execute(
+            "INSERT INTO users (name, password_hash, created_ms, password_changed_ms)
+             VALUES (?1, ?2, ?3, ?3)",
+            params![name, password_hash, now_ms],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(Some(id))
+    }
+
+    fn user_where(&self, condition: &str, value: impl rusqlite::ToSql) -> Result<Option<User>> {
+        self.conn
+            .prepare_cached(&format!(
+                "SELECT id, name, password_hash, created_ms FROM users WHERE {condition}"
+            ))?
+            .query_row([value], |r| {
+                Ok(User {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    password_hash: r.get(2)?,
+                    created_ms: r.get(3)?,
+                })
+            })
+            .optional()
+    }
+
+    pub fn user_by_name(&self, name: &str) -> Result<Option<User>> {
+        self.user_where("name = ?1", name)
+    }
+
+    pub fn user_by_id(&self, id: i64) -> Result<Option<User>> {
+        self.user_where("id = ?1", id)
+    }
+
+    /// Alle Konten mit der Zahl ihrer gültigen Sitzungen.
+    pub fn users(&self, now_ms: i64) -> Result<Vec<(User, i64)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT u.id, u.name, u.password_hash, u.created_ms,
+                    (SELECT COUNT(*) FROM sessions s
+                     WHERE s.user_id = u.id AND s.expires_ms > ?1)
+             FROM users u ORDER BY u.name",
+        )?;
+        let rows = stmt.query_map([now_ms], |r| {
+            Ok((
+                User {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    password_hash: r.get(2)?,
+                    created_ms: r.get(3)?,
+                },
+                r.get(4)?,
+            ))
+        })?;
+        rows.collect()
+    }
+
+    /// Setzt ein neues Passwort und beendet alle Sitzungen des Kontos außer `keep_session`.
+    pub fn set_password(
+        &mut self,
+        user_id: i64,
+        password_hash: &str,
+        keep_session: Option<&str>,
+        now_ms: i64,
+    ) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let changed = tx.execute(
+            "UPDATE users SET password_hash = ?2, password_changed_ms = ?3 WHERE id = ?1",
+            params![user_id, password_hash, now_ms],
+        )?;
+        tx.execute(
+            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash IS NOT ?2",
+            params![user_id, keep_session],
+        )?;
+        tx.commit()?;
+        Ok(changed > 0)
+    }
+
+    /// Löscht ein Konto samt Sitzungen. `false`, wenn es den Namen nicht gab.
+    pub fn delete_user(&self, name: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM users WHERE name = ?1", [name])?
+            > 0)
+    }
+
+    pub fn create_session(
+        &self,
+        token_hash: &str,
+        user_id: i64,
+        now_ms: i64,
+        expires_ms: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, created_ms, last_seen_ms, expires_ms)
+             VALUES (?1, ?2, ?3, ?3, ?4)",
+            params![token_hash, user_id, now_ms, expires_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Die Sitzung zum Token-Hash, sofern sie noch nicht abgelaufen ist.
+    pub fn session(&self, token_hash: &str, now_ms: i64) -> Result<Option<SessionUser>> {
+        self.conn
+            .prepare_cached(
+                "SELECT s.user_id, u.name, s.last_seen_ms
+                 FROM sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.token_hash = ?1 AND s.expires_ms > ?2",
+            )?
+            .query_row(params![token_hash, now_ms], |r| {
+                Ok(SessionUser {
+                    user_id: r.get(0)?,
+                    name: r.get(1)?,
+                    last_seen_ms: r.get(2)?,
+                })
+            })
+            .optional()
+    }
+
+    /// Verlängert eine Sitzung (gleitender Ablauf).
+    pub fn touch_session(&self, token_hash: &str, now_ms: i64, expires_ms: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET last_seen_ms = ?2, expires_ms = ?3 WHERE token_hash = ?1",
+            params![token_hash, now_ms, expires_ms],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_session(&self, token_hash: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM sessions WHERE token_hash = ?1", [token_hash])?;
+        Ok(())
+    }
+
+    /// Löscht abgelaufene Sitzungen; liefert ihre Anzahl.
+    pub fn cleanup_sessions(&self, now_ms: i64) -> Result<usize> {
+        self.conn
+            .execute("DELETE FROM sessions WHERE expires_ms <= ?1", [now_ms])
+    }
+}
+
 fn tags_json(tags: &[String]) -> String {
     serde_json::to_string(tags).unwrap_or_else(|_| "[]".into())
 }
@@ -841,5 +1059,76 @@ mod tests {
         assert!(store.delete_scout(id).unwrap());
         assert_eq!(store.series(id, 0, 100_000, 1_000).unwrap(), []);
         assert!(!store.delete_scout(id).unwrap());
+    }
+
+    #[test]
+    fn migrates_v1_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("{SCHEMA_V1} PRAGMA user_version = 1;"))
+                .unwrap();
+            conn.execute(
+                "INSERT INTO scouts (address, added_ms) VALUES ('a:1', 0)",
+                [],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.scout_ids().unwrap(), [1], "Scouts bleiben erhalten");
+        assert_eq!(store.user_count().unwrap(), 0);
+        let version: i32 = store
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn users_and_sessions() {
+        let (_d, mut store) = store();
+        assert_eq!(store.create_first_user("Admin", "h1", 0).unwrap(), Some(1));
+        assert_eq!(
+            store.create_first_user("other", "h", 0).unwrap(),
+            None,
+            "Einrichtung nur ohne Konten"
+        );
+        let err = store.create_user("admin", "h", 0).unwrap_err();
+        assert_eq!(
+            err.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::ConstraintViolation),
+            "Namen ohne Rücksicht auf Groß-/Kleinschreibung eindeutig"
+        );
+        let admin = store.user_by_name("ADMIN").unwrap().unwrap();
+        assert_eq!((admin.id, admin.name.as_str()), (1, "Admin"));
+
+        store.create_session("s1", 1, 100, 1_000).unwrap();
+        store.create_session("s2", 1, 100, 1_000).unwrap();
+        assert_eq!(store.session("s1", 500).unwrap().unwrap().name, "Admin");
+        assert_eq!(store.session("s1", 1_000).unwrap(), None, "abgelaufen");
+        store.touch_session("s1", 900, 2_000).unwrap();
+        assert_eq!(
+            store.session("s1", 1_500).unwrap().unwrap().last_seen_ms,
+            900
+        );
+
+        assert!(store.set_password(1, "h2", Some("s1"), 1_000).unwrap());
+        assert!(
+            store.session("s1", 1_500).unwrap().is_some(),
+            "eigene Sitzung bleibt"
+        );
+        assert_eq!(store.session("s2", 500).unwrap(), None, "andere abgemeldet");
+        assert_eq!(store.user_by_id(1).unwrap().unwrap().password_hash, "h2");
+
+        assert_eq!(store.cleanup_sessions(2_000).unwrap(), 1);
+        store.create_session("s3", 1, 0, 5_000).unwrap();
+        assert!(store.delete_user("admin").unwrap());
+        assert_eq!(
+            store.session("s3", 0).unwrap(),
+            None,
+            "Sitzungen mitgelöscht"
+        );
+        assert_eq!(store.user_count().unwrap(), 0);
     }
 }

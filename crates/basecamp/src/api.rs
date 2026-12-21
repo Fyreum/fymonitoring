@@ -4,14 +4,18 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::http::header::RETRY_AFTER;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Json, Router, middleware};
 use fy_protocol::{Build, DEFAULT_SCOUT_PORT, Fingerprint, PROTOCOL_VERSION};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::auth::{self, Auth};
 use crate::poller::Pollers;
 use crate::store::{Db, DiskBucket, ScoutPatch, ScoutView};
 use crate::{BUILD, log, now_ms};
@@ -22,12 +26,15 @@ pub struct ApiState {
     pub fingerprint: Fingerprint,
     pub poll_interval_secs: u32,
     pub scout_dir: PathBuf,
+    pub auth: Auth,
 }
 
 type Shared = Arc<ApiState>;
 
+/// Alle Endpunkte außer `auth/session`, `auth/login`, `auth/setup` und `auth/logout` verlangen
+/// eine Sitzung; ändernde Anfragen müssen von derselben Origin kommen.
 pub fn router(state: Shared) -> Router {
-    Router::new()
+    let protected = Router::new()
         .route("/api/v1/basecamp", get(basecamp))
         .route("/api/v1/scouts", get(list_scouts).post(add_scout))
         .route(
@@ -36,6 +43,18 @@ pub fn router(state: Shared) -> Router {
         )
         .route("/api/v1/scouts/{id}/poll", post(poll_now))
         .route("/api/v1/series", get(series))
+        .route("/api/v1/auth/password", post(auth::change_password))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_session,
+        ));
+    Router::new()
+        .route("/api/v1/auth/session", get(auth::session_info))
+        .route("/api/v1/auth/login", post(auth::login))
+        .route("/api/v1/auth/setup", post(auth::setup))
+        .route("/api/v1/auth/logout", post(auth::logout))
+        .merge(protected)
+        .layer(middleware::from_fn(auth::same_origin))
         .with_state(state)
 }
 
@@ -403,18 +422,31 @@ fn conflict_on_unique(e: rusqlite::Error, address: &str) -> ApiError {
 pub struct ApiError {
     status: StatusCode,
     message: String,
+    retry_after: Option<Duration>,
 }
 
 impl ApiError {
-    fn new(status: StatusCode, message: impl Into<String>) -> Self {
+    pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
         ApiError {
             status,
             message: message.into(),
+            retry_after: None,
         }
     }
 
-    fn bad_request(message: impl Into<String>) -> Self {
+    pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, message)
+    }
+
+    pub fn too_many_requests(wait: Duration) -> Self {
+        let minutes = wait.as_secs().div_ceil(60).max(1);
+        ApiError {
+            retry_after: Some(wait),
+            ..Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                format!("Zu viele Fehlversuche – bitte in {minutes} Min. erneut versuchen"),
+            )
+        }
     }
 }
 
@@ -427,11 +459,17 @@ impl From<rusqlite::Error> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status,
             Json(serde_json::json!({ "error": self.message })),
         )
-            .into_response()
+            .into_response();
+        if let Some(wait) = self.retry_after {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, wait.as_secs().max(1).into());
+        }
+        response
     }
 }
 

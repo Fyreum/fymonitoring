@@ -2,6 +2,16 @@
 
 import type { Scope, Scout, ScoutDetail } from "./model";
 
+export interface ApiUser {
+  name: string;
+}
+
+/** `GET /api/v1/auth/session`: angemeldet als `user`, oder Einrichtung nötig (noch kein Konto) */
+export interface ApiSession {
+  user: ApiUser | null;
+  setup_required: boolean;
+}
+
 export interface ApiBasecamp {
   build: number;
   protocol: number;
@@ -94,6 +104,14 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * Wird ausgelöst, wenn das Basecamp eine Anfrage mit 401 ablehnt (Sitzung abgelaufen oder auf
+ * dem Server beendet). Die App zeigt dann wieder die Anmeldung.
+ */
+export const UNAUTHORIZED_EVENT = "fy:unauthorized";
+
+const AUTH_PATH = "/api/v1/auth/";
+
 /** JSON-Anfrage; Fehlertexte des Basecamps (`{"error": …}`) landen in der ApiError. */
 async function request<T>(path: string, { method = "GET", body, signal }: RequestOptions = {}) {
   const res = await fetch(path, {
@@ -108,6 +126,10 @@ async function request<T>(path: string, { method = "GET", body, signal }: Reques
   const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
   const data: unknown = isJson ? await res.json() : undefined;
   if (!res.ok) {
+    // Ein falsches Passwort beim Login ist auch 401, aber kein Grund zum Abmelden.
+    if (res.status === 401 && !path.startsWith(AUTH_PATH)) {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+    }
     const message =
       data && typeof data === "object" && "error" in data ? String(data.error) : res.statusText;
     throw new ApiError(message || `HTTP ${res.status}`, res.status);
@@ -141,6 +163,19 @@ export interface SeriesQuery {
 }
 
 export const api = {
+  session: (signal?: AbortSignal) => request<ApiSession>(`${AUTH_PATH}session`, { signal }),
+  login: (username: string, password: string) =>
+    request<ApiSession>(`${AUTH_PATH}login`, { method: "POST", body: { username, password } }),
+  /** Legt das erste Konto an; den Code zeigt das Basecamp beim Start im Log. */
+  setup: (code: string, username: string, password: string) =>
+    request<ApiSession>(`${AUTH_PATH}setup`, {
+      method: "POST",
+      body: { code, username, password },
+    }),
+  logout: () => request<void>(`${AUTH_PATH}logout`, { method: "POST" }),
+  /** Meldet alle anderen Sitzungen des Kontos ab. */
+  changePassword: (current: string, next: string) =>
+    request<void>(`${AUTH_PATH}password`, { method: "POST", body: { current, new: next } }),
   basecamp: (signal?: AbortSignal) => request<ApiBasecamp>("/api/v1/basecamp", { signal }),
   scouts: (signal?: AbortSignal) => request<ApiScout[]>("/api/v1/scouts", { signal }),
   scout: (id: number, signal?: AbortSignal) =>

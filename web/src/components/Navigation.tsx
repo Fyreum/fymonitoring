@@ -58,9 +58,10 @@ function NavEntry({
   );
 }
 
-function Logo() {
+/** Logo-Kachel und Wortmarke, ohne Link (z. B. auf der Anmeldeseite) */
+export function LogoMark() {
   return (
-    <Link to={paths.overview()} className="flex items-center gap-2.5 rounded-[10px]">
+    <span className="flex items-center gap-2.5">
       <span className="grid size-8 place-items-center rounded-[10px] bg-primary text-on-primary">
         <svg viewBox="0 0 64 64" className="size-5" aria-hidden="true">
           <path
@@ -74,6 +75,14 @@ function Logo() {
         </svg>
       </span>
       <span className="text-[15px] font-semibold tracking-[-0.01em]">FyMonitoring</span>
+    </span>
+  );
+}
+
+function Logo() {
+  return (
+    <Link to={paths.overview()} aria-label="FyMonitoring – Übersicht" className="rounded-[10px]">
+      <LogoMark />
     </Link>
   );
 }
@@ -94,7 +103,8 @@ export function ThemeSwitch() {
   );
 }
 
-export function TopNav() {
+/** `account`: Kontomenü rechts neben dem Farbschema (nur mit Anmeldung) */
+export function TopNav({ account }: { account?: ReactNode }) {
   return (
     <header className="sticky top-0 z-20 border-b border-border bg-bg/85 backdrop-blur-md">
       <div className="mx-auto flex h-15 max-w-[1440px] items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
@@ -114,7 +124,10 @@ export function TopNav() {
             </NavEntry>
           ))}
         </nav>
-        <ThemeSwitch />
+        <div className="flex items-center gap-2">
+          <ThemeSwitch />
+          {account}
+        </div>
       </div>
     </header>
   );

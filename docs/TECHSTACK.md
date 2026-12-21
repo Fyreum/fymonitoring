@@ -115,7 +115,13 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
 - **Zeitreihen:** Die API mittelt serverseitig in Fenster fester Breite (`step`), ausgerichtet an Vielfachen von `step`, damit sich Punkte beim Nachladen nicht verschieben. Alle Scouts teilen dieselbe Zeitachse; leere Fenster sind `null` (Lücke im Chart).
 - **Web-Server:** axum liefert die REST-API unter `/api/v1` und die per `rust-embed` eingebettete Web-UI (`web/dist`, SPA-Fallback auf `index.html`). Fehlt der Web-Build beim Kompilieren, zeigt `/` einen Hinweis statt der UI.
 - **Installer-Dateien** (ohne Login abrufbar, enthalten keine Geheimnisse): `/install.sh`, `/scout/config.toml` und `/scout/fyscout.service` sind einkompiliert, `/scout/<target>/fyscout` kommt aus `scout_dir` (Default `data_dir/scout`), damit Scout-Builds ohne neues Basecamp ausgetauscht werden können. Nur die drei bekannten Targets werden ausgeliefert.
-- **Noch offen:** Login (einzelner Admin mit argon2 + Session-Cookie, OIDC später), eingebautes TLS (`rustls-acme`) oder Reverse-Proxy. Bis dahin lauscht das Basecamp standardmäßig nur auf `127.0.0.1` und warnt beim Start, wenn es auf anderen Adressen lauscht.
+- **Login** (`crates/basecamp/src/auth.rs`): Konten in der Tabelle `users`, Passwörter als argon2id (Standardparameter, ~19 MiB; höchstens zwei Berechnungen parallel). Alle Konten sind gleichberechtigt.
+  - **Sitzungen:** 32 Zufallsbytes als Cookie `fy_session` (`HttpOnly`, `SameSite=Strict`, `Secure` sobald ein Proxy `X-Forwarded-Proto: https` setzt). Die Datenbank kennt nur den SHA-256 des Tokens. Ablauf nach 30 Tagen ohne Aktivität, die Verlängerung wird höchstens stündlich geschrieben. Passwortwechsel beendet alle anderen Sitzungen des Kontos.
+  - **Erstes Konto:** Solange es keines gibt, schreibt das Basecamp einen Einrichtungscode (`XXXX-XXXX`) ins Log; die Web-UI verlangt ihn für die Einrichtung. Wer die UI zuerst erreicht, kann sie so nicht übernehmen. Alternativ `fybasecamp user add <name>`.
+  - **CLI:** `fybasecamp user add|passwd|remove|list` arbeitet direkt auf der Datenbank, auch während das Basecamp läuft. Passwörter kommen verdeckt aus dem Terminal oder als erste Zeile von stdin.
+  - **Schutz:** Ändernde Anfragen nur von derselben Origin (`Sec-Fetch-Site`, sonst `Origin` gegen `Host`). Höchstens 10 Fehlversuche (Login, Einrichtungscode, aktuelles Passwort) je IP bzw. IPv6-/64 in 15 min, danach 429 mit `Retry-After`. Unbekannte Benutzernamen kosten dieselbe Zeit wie falsche Passwörter. Alle Antworten tragen `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff` und `Referrer-Policy: same-origin`.
+  - Ohne Login erreichbar: `auth/session|login|setup|logout`, die Installer-Dateien und die statische Web-UI.
+- **HTTPS:** Das Basecamp spricht selbst nur HTTP und lauscht standardmäßig auf `127.0.0.1`. Für Zugriff von außen gehört ein Reverse-Proxy mit HTTPS davor (README); lauscht es auf einer anderen Adresse, warnt es beim Start. Eingebautes TLS (`rustls-acme`) und OIDC sind spätere Optionen.
 - **Auslieferung:** einzelnes Binary, später zusätzlich ein Docker-Image.
 
 ### Konfiguration
@@ -123,6 +129,11 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
 
 ### REST-API (Web-UI → Basecamp)
 ```
+GET    /api/v1/auth/session          → {"user": {"name"} | null, "setup_required"}   (ohne Login)
+POST   /api/v1/auth/login            {"username", "password"} → setzt das Sitzungs-Cookie; 401 / 429
+POST   /api/v1/auth/setup            {"code", "username", "password"} → erstes Konto; 403 / 409
+POST   /api/v1/auth/logout           → 204, löscht die Sitzung
+POST   /api/v1/auth/password         {"current", "new"} → 204; beendet andere Sitzungen; 403 bei falschem Passwort
 GET    /api/v1/basecamp              → Build, Protokoll, Fingerprint, Abfragetakt, verfügbare Scout-Targets
 GET    /api/v1/scouts                → alle Scouts mit letztem Messwert und Disks
 POST   /api/v1/scouts                {"address", "fingerprint"?, "name"?, "tags"?} → 201 / 409
@@ -133,7 +144,7 @@ POST   /api/v1/scouts/{id}/poll      → sofort abfragen statt die Wartezeit nac
 GET    /api/v1/series?from&to&step&scout
        → {"t": [s…], "scouts": {"<id>": {"cpu", "mem", "swap", "load1", "net_rx", "net_tx", "disks"?}}}
 ```
-Zeiten in Unix-Millisekunden (`t` in Sekunden, wie uPlot es erwartet). Ohne `step` wählt der Server ~600 Punkte. `disks` (Belegung je Mountpoint in %) kommt nur mit, wenn `scout` gesetzt ist — die Übersicht braucht sie nicht. Fehler kommen als `{"error": "…"}`.
+Alle Endpunkte außer den ersten vier verlangen eine Sitzung (sonst 401). Zeiten in Unix-Millisekunden (`t` in Sekunden, wie uPlot es erwartet). Ohne `step` wählt der Server ~600 Punkte. `disks` (Belegung je Mountpoint in %) kommt nur mit, wenn `scout` gesetzt ist — die Übersicht braucht sie nicht. Fehler kommen als `{"error": "…"}`.
 
 ## Web-UI
 
@@ -202,7 +213,8 @@ rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rus
 - [ ] Scout: Installer und systemd-Unit auf einem echten Server testen
 - [x] Basecamp: Zertifikat, Scout-Verwaltung mit Pinning, Poller, Speicher, REST-API, eingebettete Web-UI
 - [x] Web-UI an die echte API angebunden (Demo-Daten als Fallback)
-- [ ] Basecamp: Login, Systemd-Unit/Docker-Image, Rollups für lange Zeiträume
+- [x] Basecamp: Login mit Konten, Sitzungen, Einrichtungscode und CLI (`fybasecamp user`)
+- [ ] Basecamp: Systemd-Unit/Docker-Image, Rollups für lange Zeiträume, eingebautes TLS
 - [x] Web-UI: „Scout hinzufügen“-Dialog mit Install-Einzeiler und Verbindungsprüfung
 - [x] Web-UI: Scout-Detailseite (CPU, RAM/Swap, Load, Netz, Disks im Verlauf), Bearbeiten und Entfernen
 - [ ] CI: musl-Builds, Signieren, Releases mit Build-Nummern
