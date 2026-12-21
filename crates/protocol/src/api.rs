@@ -15,8 +15,10 @@ pub const PATH_ACK: &str = "/v1/ack";
 /// Nur erlaubt mit [`crate::Scope::Update`].
 pub const PATH_UPDATE: &str = "/v1/update";
 
-/// Obergrenze für `limit` in [`SamplesQuery`].
-pub const MAX_PAGE_SIZE: u32 = 5_000;
+/// Seitengröße, wenn [`SamplesQuery::limit`] fehlt.
+pub const DEFAULT_PAGE_SIZE: u32 = 500;
+/// Obergrenze für [`SamplesQuery::limit`]; hält den Speicherbedarf des Scouts klein.
+pub const MAX_PAGE_SIZE: u32 = 2_000;
 
 /// Build-Nummer des gesendeten Binaries; muss größer sein als die laufende.
 pub const HEADER_UPDATE_BUILD: &str = "x-fy-build";
@@ -30,7 +32,7 @@ pub const HEADER_UPDATE_SIGNATURE: &str = "x-fy-signature";
 pub struct SamplesQuery {
     /// Nur Samples mit `seq > after` liefern.
     pub after: u64,
-    /// Höchstens so viele Samples; Default und Obergrenze: [`MAX_PAGE_SIZE`].
+    /// Höchstens so viele Samples; Default [`DEFAULT_PAGE_SIZE`], Obergrenze [`MAX_PAGE_SIZE`].
     #[serde(default)]
     pub limit: Option<u32>,
 }

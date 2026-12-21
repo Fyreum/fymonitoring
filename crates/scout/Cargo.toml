@@ -6,5 +6,25 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+# Features bewusst knapp gehalten: kleines Binary, wenig RAM.
+# Krypto durchgehend über `ring` (kein aws-lc-rs → keine cmake/nasm-Abhängigkeit beim Cross-Compile).
 [dependencies]
 fy-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+hyper = { version = "1.13.1", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["http1", "server", "service", "tokio"] }
+rcgen = { version = "0.14.7", default-features = false, features = ["crypto", "pem", "ring"] }
+ring = { version = "0.17.14", default-features = false }
+rusqlite = { version = "0.40.2", default-features = false, features = ["bundled", "cache"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"] }
+tokio = { version = "1.55.0", default-features = false, features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["fs", "std"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

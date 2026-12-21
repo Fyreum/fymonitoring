@@ -19,7 +19,8 @@ TasksMax=16
 # Hardening. /opt/fyscout bleibt beschreibbar, damit Self-Updates möglich sind.
 NoNewPrivileges=true
 ProtectSystem=strict
-ProtectHome=true
+# read-only statt true: statvfs auf /home muss möglich bleiben, sonst fehlt die Partition.
+ProtectHome=read-only
 PrivateTmp=true
 PrivateDevices=true
 ProtectKernelTunables=true

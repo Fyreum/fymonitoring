@@ -1,10 +1,20 @@
 use serde::{Deserialize, Serialize};
 
-/// Ein Messzeitpunkt eines Scouts.
+/// Ein gespeicherter Messzeitpunkt eines Scouts, wie ihn `GET /v1/samples` liefert.
+///
+/// Im JSON flach: `{"seq": 1, "ts_ms": …, "cpu": {…}, …}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sample {
-    /// Fortlaufende Nummer je Scout, streng monoton steigend. Basis für Abruf und Ack.
+    /// Fortlaufende Nummer je Scout, streng monoton steigend und nie wiederverwendet.
+    /// Basis für Abruf und Ack.
     pub seq: u64,
+    #[serde(flatten)]
+    pub snapshot: Snapshot,
+}
+
+/// Messwerte eines Zeitpunkts, wie der Collector sie erzeugt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
     /// Unix-Zeit in Millisekunden.
     pub ts_ms: i64,
     pub cpu: CpuStats,
@@ -27,6 +37,7 @@ pub struct CpuStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryStats {
     pub total_bytes: u64,
+    /// `total - available`, entspricht „used“ in `free` inkl. nicht freigebbarer Caches.
     pub used_bytes: u64,
     pub available_bytes: u64,
     pub swap_total_bytes: u64,
@@ -41,12 +52,16 @@ pub struct LoadAvg {
 }
 
 /// Belegung eines Dateisystems.
+///
+/// Wie bei `df` gilt: `used + available` kann kleiner als `total` sein
+/// (für root reservierte Blöcke). Prozent wie `df`: `used / (used + available)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiskUsage {
     pub mount: String,
     pub fs_type: String,
     pub total_bytes: u64,
     pub used_bytes: u64,
+    pub available_bytes: u64,
 }
 
 /// Durchsatz eines Netzwerk-Interfaces seit der letzten Messung.

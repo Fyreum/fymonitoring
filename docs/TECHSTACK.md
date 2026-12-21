@@ -40,19 +40,33 @@ Direkt aus dem Kernel gelesen, ohne Zusatzbibliothek (`sysinfo` lädt deutlich m
 Default-Intervall 10 s, konfigurierbar.
 
 ### Puffer
-SQLite mit einer streng monoton steigenden Sequenznummer `seq` je Messung und einem Cursor pro Basecamp:
+SQLite (`/var/lib/fyscout/scout.db`) mit einer streng monoton steigenden Sequenznummer `seq` je Messung und dem Abruf-Stand pro Basecamp (Schema in `crates/scout/src/store.rs`):
 
 ```sql
-CREATE TABLE samples (seq INTEGER PRIMARY KEY, ts_ms INTEGER NOT NULL, payload BLOB NOT NULL);
-CREATE TABLE cursors (basecamp_fp TEXT PRIMARY KEY, acked_seq INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE samples   (seq INTEGER PRIMARY KEY AUTOINCREMENT, ts_ms INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE basecamps (fingerprint TEXT PRIMARY KEY, scope TEXT NOT NULL,
+                        acked_seq INTEGER NOT NULL DEFAULT 0, added_ms INTEGER NOT NULL, last_ack_ms INTEGER);
 
--- Aufräumen (z. B. jede Minute):
+-- Aufräumen (jede Minute):
 DELETE FROM samples
- WHERE seq <= (SELECT COALESCE(MIN(acked_seq), 0) FROM cursors)
-    OR ts_ms < :now_ms - :retention_hours * 3600000;
+ WHERE seq <= (SELECT MIN(acked_seq) FROM basecamps)   -- alle Basecamps haben bestätigt
+    OR ts_ms < :now_ms - :retention_ms;                 -- oder zu alt
 ```
 
-Holt ein Basecamp nie ab, greift das Zeitlimit (`retention_hours`). `PRAGMA cache_size` wird klein gehalten, `journal_mode = WAL`.
+- `AUTOINCREMENT` garantiert, dass eine `seq` nie wiederverwendet wird – auch wenn der Puffer zwischenzeitlich leer war.
+- `body` ist der JSON-Snapshot ohne `seq`; `GET /v1/samples` setzt die Antwort direkt aus diesen Texten zusammen, ohne sie zu parsen.
+- Ein Ack kann nur wachsen und nie über die zuletzt vergebene `seq` hinaus.
+- Holt ein Basecamp nie ab, greift das Zeitlimit (`retention_hours`). Ein neu hinzugefügtes Basecamp startet bei `acked_seq = 0` und bekommt alles, was noch gepuffert ist.
+- `PRAGMA cache_size` = 256 KiB, `journal_mode = WAL`.
+
+### Gemessen (Build b1, WSL2, x86_64-musl)
+
+| | |
+|---|---|
+| Binary (statisch, gestrippt) | 3,0 MB |
+| RSS im Leerlauf | ≈ 3,0 MB |
+| RSS-Spitze bei 400 Abrufen à 2 000 Messwerte, 16 parallel | ≈ 3,5 MB |
+| Threads | 1 |
 
 ### Konfiguration
 `/etc/fyscout/config.toml` (siehe `packaging/config.toml`): Listen-Adresse, Intervall, `retention_hours`, `allow_updates` (globaler Schalter — überstimmt jeden Pairing-Scope).
@@ -71,7 +85,9 @@ Die Typen stehen in `crates/protocol`.
 
 ## Verbindung und Pairing
 
-Keine eigene CA nötig — beide Seiten pinnen den Zertifikats-Fingerprint der Gegenseite:
+Keine eigene CA nötig — beide Seiten pinnen den Zertifikats-Fingerprint der Gegenseite. Format: `sha256:` + 64 Hex-Zeichen über die DER-Kodierung des Zertifikats (`fy_protocol::Fingerprint`); beim Eingeben werden auch Großbuchstaben und die Doppelpunkt-Schreibweise von `openssl x509 -fingerprint -sha256` akzeptiert.
+
+Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlüssel der Client besitzt, und prüft danach den Fingerprint gegen die Tabelle `basecamps` (unbekannt → `403`). Ohne Client-Zertifikat scheitert schon der Handshake.
 
 1. Das Basecamp erzeugt beim ersten Start ein selbstsigniertes Client-Zertifikat.
 2. In der UI: **„Scout hinzufügen“** → Option „Remote-Updates erlauben“ → die UI erzeugt einen Einzeiler:
@@ -140,7 +156,9 @@ fymonitoring/
 └─ DESIGN.md       # Design-System der Web-UI
 ```
 
-Cross-Compiling der musl-Targets in CI mit `cargo-zigbuild`; rustls mit `ring`-Backend, damit kein C-Toolchain-Zoo nötig ist.
+Lokal baut `scripts/build-scout.sh` den Scout per Docker (Alpine) als statisches musl-Binary nach `dist/fyscout`. In CI später `cargo-zigbuild` für alle musl-Targets.
+
+rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rustls 0.23.48 ist `ring` als „ohne Post-Quanten-Schlüsselaustausch“ markiert. Für Monitoring-Daten ist das vertretbar; ein späterer Wechsel auf `aws-lc-rs` ist nur eine Feature-Änderung und lohnt sich, sobald die CI ohnehin per zig/Alpine baut.
 
 ## Bewusst verworfen
 
@@ -153,7 +171,8 @@ Cross-Compiling der musl-Targets in CI mit `cargo-zigbuild`; rustls mit `ring`-B
 - [x] Workspace, `fy-protocol` mit Typen und Versionierung, CLI-Gerüste für Scout und Basecamp
 - [x] Web-UI-Gerüst mit Theme (Auto/Hell/Dunkel), Übersicht mit Demo-Daten
 - [x] Installer-, systemd- und Config-Vorlagen
-- [ ] Scout: Collector (`/proc`), SQLite-Puffer, HTTPS-Server mit mTLS, `trust`/`untrust`
+- [x] Scout: Collector (`/proc`), SQLite-Puffer, HTTPS-Server mit mTLS, `trust`/`untrust`/`basecamps`/`fingerprint`
+- [ ] Scout: Installer und systemd-Unit auf einem echten Server testen
 - [ ] Basecamp: Zertifikat, Scout-Verwaltung, Poller, Speicher + Rollups, REST-API, Web-UI einbetten
 - [ ] Web-UI an echte API anbinden, Scout-Detailseite, „Scout hinzufügen“-Dialog
 - [ ] CI: musl-Builds, Signieren, Releases mit Build-Nummern

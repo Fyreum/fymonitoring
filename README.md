@@ -16,6 +16,7 @@ Leichtgewichtiges System-Monitoring: **Scouts** sammeln auf Servern CPU-, RAM-, 
 | `crates/basecamp` | `fybasecamp` – Server mit Web-UI |
 | `web/` | Web-UI (React, Vite, Tailwind, uPlot) |
 | `packaging/` | Installer, systemd-Unit, Default-Config für den Scout |
+| `scripts/` | Build-Hilfen |
 
 ## Entwicklung
 
@@ -23,6 +24,7 @@ Leichtgewichtiges System-Monitoring: **Scouts** sammeln auf Servern CPU-, RAM-, 
 # Rust
 cargo test --workspace
 FY_BUILD=57 cargo run -p fyscout -- version     # Build-Nummer setzen (Default 0)
+scripts/build-scout.sh 57                       # statisches Linux-Binary nach dist/fyscout (braucht Docker)
 
 # Web-UI (zeigt bis zur Basecamp-API Demo-Daten)
 cd web

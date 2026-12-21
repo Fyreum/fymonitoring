@@ -6,10 +6,15 @@
 
 pub mod api;
 mod build;
+mod fingerprint;
 mod metrics;
 
 pub use build::Build;
-pub use metrics::{CpuStats, DiskUsage, LoadAvg, MemoryStats, NetStats, Sample};
+pub use fingerprint::{Fingerprint, ParseFingerprintError};
+pub use metrics::{CpuStats, DiskUsage, LoadAvg, MemoryStats, NetStats, Sample, Snapshot};
+
+use std::fmt;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -34,20 +39,50 @@ impl Scope {
     pub fn allows_update(self) -> bool {
         matches!(self, Scope::Update)
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Scope::ReadOnly => "read_only",
+            Scope::Update => "update",
+        }
+    }
+}
+
+impl fmt::Display for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Scope {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "read_only" => Ok(Scope::ReadOnly),
+            "update" => Ok(Scope::Update),
+            other => Err(format!("unbekannter Scope: {other:?}")),
+        }
+    }
 }
 
 /// Antwort auf `GET /v1/info`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScoutInfo {
-    /// Stabile ID, beim Installieren erzeugt.
+    /// Stabile ID, beim ersten Start erzeugt.
     pub id: String,
     pub hostname: String,
+    /// Optionaler Anzeigename aus der Scout-Konfiguration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub build: Build,
     pub protocol: u16,
     /// Rust-Target-Triple, z. B. `x86_64-unknown-linux-musl`.
     pub target: String,
     /// Scope des anfragenden Basecamps.
     pub scope: Scope,
+    /// Ob dieser Scout Updates überhaupt annimmt (globaler Schalter in der Config).
+    pub updates_enabled: bool,
     pub sample_interval_secs: u32,
     pub retention_hours: u32,
 }
@@ -58,17 +93,15 @@ mod tests {
 
     #[test]
     fn scope_serializes_snake_case() {
-        assert_eq!(
-            serde_json::to_string(&Scope::ReadOnly).unwrap(),
-            "\"read_only\""
-        );
-        assert_eq!(serde_json::to_string(&Scope::Update).unwrap(), "\"update\"");
+        for scope in [Scope::ReadOnly, Scope::Update] {
+            let json = serde_json::to_string(&scope).unwrap();
+            assert_eq!(json, format!("\"{scope}\""));
+            assert_eq!(scope.as_str().parse::<Scope>().unwrap(), scope);
+        }
     }
 
-    #[test]
-    fn sample_roundtrip() {
-        let sample = Sample {
-            seq: 42,
+    fn snapshot() -> Snapshot {
+        Snapshot {
             ts_ms: 1_766_332_800_000,
             cpu: CpuStats {
                 usage_pct: 12.5,
@@ -91,23 +124,34 @@ mod tests {
                 fs_type: "ext4".into(),
                 total_bytes: 100 << 30,
                 used_bytes: 40 << 30,
+                available_bytes: 55 << 30,
             }],
             net: vec![NetStats {
                 interface: "eth0".into(),
                 rx_bytes_per_sec: 1200,
                 tx_bytes_per_sec: 800,
             }],
-        };
-        let json = serde_json::to_string(&sample).unwrap();
-        assert_eq!(serde_json::from_str::<Sample>(&json).unwrap(), sample);
+        }
     }
 
     #[test]
-    fn sample_without_optional_lists() {
-        let json = r#"{"seq":1,"ts_ms":0,"cpu":{"usage_pct":1.0,"cores":1},
+    fn sample_roundtrip_is_flat() {
+        let sample = Sample {
+            seq: 42,
+            snapshot: snapshot(),
+        };
+        let json = serde_json::to_value(&sample).unwrap();
+        assert_eq!(json["seq"], 42);
+        assert_eq!(json["cpu"]["cores"], 4);
+        assert_eq!(serde_json::from_value::<Sample>(json).unwrap(), sample);
+    }
+
+    #[test]
+    fn snapshot_without_optional_lists() {
+        let json = r#"{"ts_ms":0,"cpu":{"usage_pct":1.0,"cores":1},
             "memory":{"total_bytes":1,"used_bytes":1,"available_bytes":0,"swap_total_bytes":0,"swap_used_bytes":0},
             "load":null}"#;
-        let sample: Sample = serde_json::from_str(json).unwrap();
-        assert!(sample.disks.is_empty() && sample.net.is_empty());
+        let snapshot: Snapshot = serde_json::from_str(json).unwrap();
+        assert!(snapshot.disks.is_empty() && snapshot.net.is_empty());
     }
 }
