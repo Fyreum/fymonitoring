@@ -2,13 +2,17 @@
 #
 # FyMonitoring – Release-Build und Basecamp-Image aus einer Datei.
 #
-#   Release-Archive und Binaries:  scripts/build-release.sh <build> [--image]
+#   Release-Archive und Binaries:  [FY_SIGNING_KEY=<schlüsseldatei>] scripts/build-release.sh <build> [--image]
 #   Nur das Basecamp-Image:        docker build --build-arg FY_BUILD=57 -t fymonitoring/basecamp .
 #   Multi-Arch-Image:              docker buildx build --platform linux/amd64,linux/arm64 …
 #
 # Alles wird auf der Build-Plattform gebaut; cargo-zigbuild cross-kompiliert die statischen
 # musl-Binaries für alle Ziele ohne QEMU. Die Rust-Stufe läuft daher auch für ein
 # Multi-Arch-Image nur einmal.
+#
+# Signieren (Remote-Updates): Build-Arg FY_UPDATE_PUBKEY (Public Key, wird in die Scouts
+# einkompiliert) und das BuildKit-Secret fy_signing_key (Schlüsseldatei von `fysign keygen`).
+# Ohne beides entstehen Scouts, die keine Remote-Updates annehmen.
 
 ARG FY_BUILD=0
 
@@ -34,12 +38,29 @@ COPY packaging packaging
 COPY --from=web /web/dist web/dist
 ARG FY_BUILD
 ENV FY_BUILD=${FY_BUILD}
+# Als Build-Arg (nicht nur im Secret), damit ein anderer Schlüssel den Cache dieser Stufe
+# ungültig macht – der Inhalt eines Secrets zählt für den Cache nicht.
+ARG FY_UPDATE_PUBKEY=""
+ENV FY_UPDATE_PUBKEY=${FY_UPDATE_PUBKEY}
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
+    --mount=type=secret,id=fy_signing_key \
     set -eu; \
+    key=/run/secrets/fy_signing_key; \
+    if [ -n "$FY_UPDATE_PUBKEY" ]; then \
+        [ -s "$key" ] || { echo "FY_UPDATE_PUBKEY gesetzt, aber Secret fy_signing_key fehlt" >&2; exit 1; }; \
+        cargo build --release --locked -p fy-sign; \
+        [ "$(target/release/fysign pubkey --key "$key")" = "$FY_UPDATE_PUBKEY" ] \
+            || { echo "Schlüsseldatei passt nicht zu FY_UPDATE_PUBKEY" >&2; exit 1; }; \
+    else \
+        echo "WARNUNG: ohne Signaturschlüssel gebaut – diese Scouts nehmen keine Remote-Updates an" >&2; \
+    fi; \
     for t in $SCOUT_TARGETS; do \
         cargo zigbuild --release --locked -p fyscout --target "$t"; \
         install -D -m 0755 "target/$t/release/fyscout" "/out/scout/$t/fyscout"; \
+        if [ -n "$FY_UPDATE_PUBKEY" ]; then \
+            target/release/fysign sign --key "$key" --target "$t" --build "$FY_BUILD" "/out/scout/$t/fyscout"; \
+        fi; \
     done; \
     for t in $BASECAMP_TARGETS; do \
         cargo zigbuild --release --locked -p fybasecamp --target "$t"; \

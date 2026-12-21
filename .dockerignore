@@ -8,3 +8,5 @@
 web/node_modules/
 web/dist/
 web/*.tsbuildinfo
+# Schlüssel gelangen nur als BuildKit-Secret in den Build
+**/*.key

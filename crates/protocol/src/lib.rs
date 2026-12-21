@@ -85,6 +85,14 @@ pub struct ScoutInfo {
     pub updates_enabled: bool,
     pub sample_interval_secs: u32,
     pub retention_hours: u32,
+    /// Public Key (Ed25519, Base64), gegen den der Scout Updates prüft. Fehlt bei Builds ohne
+    /// `FY_UPDATE_PUBKEY` (Entwicklung) – solche Scouts nehmen keine Updates an.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_key: Option<String>,
+    /// Build, der nach einem Update wiederholt abgestürzt ist und zurückgerollt wurde.
+    /// Bleibt gesetzt, bis ein neueres Update gelingt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_update: Option<Build>,
 }
 
 #[cfg(test)]
@@ -132,6 +140,16 @@ mod tests {
                 tx_bytes_per_sec: 800,
             }],
         }
+    }
+
+    #[test]
+    fn scout_info_without_update_fields() {
+        // Ältere Scouts kennen update_key und failed_update noch nicht.
+        let json = r#"{"id":"u","hostname":"h","build":3,"protocol":1,
+            "target":"x86_64-unknown-linux-musl","scope":"update","updates_enabled":true,
+            "sample_interval_secs":10,"retention_hours":24}"#;
+        let info: ScoutInfo = serde_json::from_str(json).unwrap();
+        assert_eq!((info.update_key, info.failed_update), (None, None));
     }
 
     #[test]

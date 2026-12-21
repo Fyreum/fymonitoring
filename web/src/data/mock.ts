@@ -7,6 +7,7 @@ import {
   type Scope,
   type Scout,
   type ScoutDetail,
+  type UpdateInfo,
 } from "./model";
 
 export const LATEST_SCOUT_BUILD = 57;
@@ -63,6 +64,10 @@ interface ScoutDef {
   mem: WalkSpec;
   /** Seit so vielen Minuten keine Daten mehr */
   offlineSinceMin?: number;
+  /** `allow_updates` in der Scout-Konfiguration; Default: wie der Scope */
+  updatesEnabled?: boolean;
+  /** Dieser Build wurde nach Abstürzen zurückgerollt */
+  failedBuild?: number;
 }
 
 const DEFS: ScoutDef[] = [
@@ -86,7 +91,8 @@ const DEFS: ScoutDef[] = [
     name: "web-02",
     hostname: "web-02.prod.internal",
     target: "x86_64-unknown-linux-musl",
-    build: 57,
+    build: 56,
+    failedBuild: 57,
     scope: "update",
     tags: ["prod", "web"],
     cores: 4,
@@ -169,6 +175,32 @@ function timeAxis(nowS: number, rangeS: number): number[] {
   return Array.from({ length: n }, (_, i) => end - (n - 1 - i) * step);
 }
 
+/** Update-Stand wie vom Basecamp: neuerer Build, Hinderungsgrund, letzter Versuch. */
+function demoUpdate(def: ScoutDef, nowMs: number): UpdateInfo {
+  const available = def.build < LATEST_SCOUT_BUILD ? LATEST_SCOUT_BUILD : null;
+  const updatesEnabled = def.updatesEnabled ?? def.scope === "update";
+  const blocker =
+    available == null
+      ? null
+      : def.scope === "read_only"
+        ? "read_only"
+        : !updatesEnabled
+          ? "disabled"
+          : null;
+  const failed = def.failedBuild;
+  return {
+    availableBuild: available,
+    blocker,
+    state: failed ? "failed" : null,
+    targetBuild: failed ?? null,
+    error: failed
+      ? `b${failed} ist auf dem Scout wiederholt abgestürzt und wurde zurückgerollt; es läuft weiter b${def.build}`
+      : null,
+    changedMs: failed ? nowMs - 3 * 3_600_000 : null,
+    failedBuild: failed ?? null,
+  };
+}
+
 function generate(nowS: number, rangeS: number): Scout[] {
   const t = timeAxis(nowS, rangeS);
   const n = t.length;
@@ -205,6 +237,7 @@ function generate(nowS: number, rangeS: number): Scout[] {
       target: def.target,
       build: def.build,
       scope: def.scope,
+      update: demoUpdate(def, end * 1000),
       tags: def.tags,
       lastSeenMs: lastSeenS * 1000,
       error: def.offlineSinceMin ? "GET /v1/info: Verbindung abgelehnt" : null,
@@ -267,7 +300,7 @@ export function demoDetail(nowMs: number, rangeS: number, id: string): ScoutDeta
         .toString(16)
         .padStart(2, "0"),
     ).join("")}`,
-    updatesEnabled: scout.scope === "update",
+    updatesEnabled: def.updatesEnabled ?? scout.scope === "update",
     sampleIntervalS: 10,
     addedMs: nowMs - (30 + index * 11) * 86_400_000,
     lastSampleMs: scout.lastSeenMs,

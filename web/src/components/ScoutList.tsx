@@ -1,10 +1,11 @@
-import { CircleArrowUp, Lock, Plus, Search, X } from "lucide-react";
+import { CircleArrowUp, LoaderCircle, Lock, Plus, Search, X } from "lucide-react";
 
 import {
   diskPct,
   fullestDisk,
   lastValue,
   THRESHOLDS,
+  updateInProgress,
   type Scout,
   type ScoutStatus,
 } from "../data/model";
@@ -28,8 +29,6 @@ interface Props {
   status: StatusFilter;
   onStatusChange: (status: StatusFilter) => void;
   nowMs: number;
-  /** Neuester verfügbarer Scout-Build; null = unbekannt, dann gibt es keinen Update-Hinweis */
-  latestBuild: number | null;
   onAdd: () => void;
 }
 
@@ -43,7 +42,6 @@ export function ScoutList({
   status,
   onStatusChange,
   nowMs,
-  latestBuild,
   onAdd,
 }: Props) {
   const addButton = (className: string) => (
@@ -83,10 +81,10 @@ export function ScoutList({
         </p>
       ) : (
         <>
-          <ScoutTable rows={rows} nowMs={nowMs} latestBuild={latestBuild} />
+          <ScoutTable rows={rows} nowMs={nowMs} />
           <ul className="flex flex-col gap-2 px-3 pb-3 md:hidden">
             {rows.map((row) => (
-              <ScoutCard key={row.scout.id} {...row} nowMs={nowMs} latestBuild={latestBuild} />
+              <ScoutCard key={row.scout.id} {...row} nowMs={nowMs} />
             ))}
           </ul>
         </>
@@ -136,10 +134,9 @@ function metrics(scout: Scout) {
 
 interface RowContext {
   nowMs: number;
-  latestBuild: number | null;
 }
 
-function ScoutTable({ rows, nowMs, latestBuild }: { rows: ScoutRow[] } & RowContext) {
+function ScoutTable({ rows, nowMs }: { rows: ScoutRow[] } & RowContext) {
   return (
     <div className="hidden pb-2 md:block">
       <table className="w-full table-fixed border-collapse text-left text-sm">
@@ -150,7 +147,7 @@ function ScoutTable({ rows, nowMs, latestBuild }: { rows: ScoutRow[] } & RowCont
             <th className="px-3 py-2 font-medium">CPU</th>
             <th className="px-3 py-2 font-medium">RAM</th>
             <th className="px-3 py-2 font-medium">Disk</th>
-            <th className="w-[13%] px-3 py-2 font-medium">Version</th>
+            <th className="w-[17%] px-3 py-2 font-medium">Version</th>
             <th className="w-[12%] py-2 pr-5 pl-3 text-right font-medium">Zuletzt</th>
           </tr>
         </thead>
@@ -211,7 +208,7 @@ function ScoutTable({ rows, nowMs, latestBuild }: { rows: ScoutRow[] } & RowCont
                   />
                 </td>
                 <td className="px-3 py-3">
-                  <Version scout={scout} latestBuild={latestBuild} />
+                  <Version scout={scout} nowMs={nowMs} />
                 </td>
                 <td className="py-3 pr-5 pl-3 text-right text-[13px] whitespace-nowrap text-fg-secondary">
                   <LastSeen scout={scout} nowMs={nowMs} />
@@ -225,7 +222,7 @@ function ScoutTable({ rows, nowMs, latestBuild }: { rows: ScoutRow[] } & RowCont
   );
 }
 
-function ScoutCard({ scout, status, nowMs, latestBuild }: ScoutRow & RowContext) {
+function ScoutCard({ scout, status, nowMs }: ScoutRow & RowContext) {
   const m = metrics(scout);
   const offline = status === "offline";
   return (
@@ -258,7 +255,7 @@ function ScoutCard({ scout, status, nowMs, latestBuild }: ScoutRow & RowContext)
           </dd>
         </dl>
         <div className="flex items-center justify-between gap-3 text-xs text-fg-secondary">
-          <Version scout={scout} latestBuild={latestBuild} />
+          <Version scout={scout} nowMs={nowMs} />
           <LastSeen scout={scout} nowMs={nowMs} />
         </div>
       </Link>
@@ -295,7 +292,7 @@ function LastSeen({ scout, nowMs }: { scout: Scout; nowMs: number }) {
   return <span>{formatRelative(scout.lastSeenMs, nowMs)}</span>;
 }
 
-function Version({ scout, latestBuild }: { scout: Scout; latestBuild: number | null }) {
+function Version({ scout, nowMs }: { scout: Scout; nowMs: number }) {
   if (scout.build == null) {
     return (
       <span className="inline-flex rounded-full bg-surface-raised px-2 py-0.5 font-mono text-xs text-fg-muted">
@@ -303,25 +300,39 @@ function Version({ scout, latestBuild }: { scout: Scout; latestBuild: number | n
       </span>
     );
   }
-  const outdated = latestBuild != null && scout.build < latestBuild;
+  const available = scout.update.availableBuild;
+  const running = updateInProgress(scout.update, nowMs);
   const readOnly = scout.scope === "read_only";
   const title = [
-    outdated ? `Update auf b${latestBuild} verfügbar` : "Aktuell",
-    readOnly ? "nur lesen, Remote-Updates deaktiviert" : null,
+    running
+      ? `Update auf b${scout.update.targetBuild} läuft`
+      : available != null
+        ? `Update auf b${available} verfügbar`
+        : "Aktuell",
+    readOnly ? "nur lesen, keine Remote-Updates" : null,
   ]
     .filter(Boolean)
     .join(" · ");
 
   return (
-    <span
-      title={title}
-      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-xs ${
-        outdated ? "bg-warning/15 text-warning-fg" : "bg-surface-raised text-fg-secondary"
-      }`}
-    >
-      b{scout.build}
-      {outdated && <CircleArrowUp className="size-3.5" aria-hidden="true" />}
-      {readOnly && <Lock className="size-3" aria-hidden="true" />}
+    <span title={title} className="inline-flex flex-wrap items-center gap-1">
+      <span className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2 py-0.5 font-mono text-xs text-fg-secondary">
+        b{scout.build}
+        {readOnly && <Lock className="size-3" aria-hidden="true" />}
+      </span>
+      {running ? (
+        <span className="inline-flex items-center gap-1 rounded-full bg-surface-raised px-2 py-0.5 text-xs font-medium whitespace-nowrap text-fg-secondary">
+          <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />
+          Update läuft
+        </span>
+      ) : (
+        available != null && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-warning-fg">
+            <CircleArrowUp className="size-3.5" aria-hidden="true" />
+            Update verfügbar
+          </span>
+        )
+      )}
       <span className="sr-only">{title}</span>
     </span>
   );

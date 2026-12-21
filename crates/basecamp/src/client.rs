@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fy_protocol::Fingerprint;
+use fy_protocol::api::{self, UpdateAccepted};
+use fy_sign::SigFile;
 use fy_tls::{Identity, fingerprint_of};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
@@ -24,6 +26,8 @@ use fy_tls::rustls;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Übertragen, Prüfen und Installieren eines Scout-Binaries (≈ 3 MB, auch über langsame Leitungen).
+const UPDATE_TIMEOUT: Duration = Duration::from_secs(180);
 /// Obergrenze für Antworten (eine volle Seite Messwerte liegt deutlich darunter).
 const MAX_BODY: usize = 32 * 1024 * 1024;
 
@@ -106,16 +110,60 @@ impl ScoutConnection {
         self.send(Method::POST, path, body.into()).await.map(drop)
     }
 
+    /// Spielt ein signiertes Scout-Binary ein (`POST /v1/update`).
+    pub async fn post_update(
+        &mut self,
+        sig: &SigFile,
+        binary: Bytes,
+    ) -> ClientResult<UpdateAccepted> {
+        let build = sig.manifest.build.0.to_string();
+        let signature = sig.signature.to_string();
+        let headers = [
+            (api::HEADER_UPDATE_BUILD, build.as_str()),
+            (api::HEADER_UPDATE_TARGET, sig.manifest.target.as_str()),
+            (api::HEADER_UPDATE_SIGNATURE, signature.as_str()),
+        ];
+        let body = self
+            .request(
+                Method::POST,
+                api::PATH_UPDATE,
+                binary,
+                "application/octet-stream",
+                &headers,
+                UPDATE_TIMEOUT,
+            )
+            .await?;
+        serde_json::from_slice(&body)
+            .map_err(|e| format!("POST {}: ungültige Antwort: {e}", api::PATH_UPDATE))
+    }
+
     async fn send(&mut self, method: Method, path: &str, body: Bytes) -> ClientResult<Bytes> {
+        self.request(method, path, body, "application/json", &[], REQUEST_TIMEOUT)
+            .await
+    }
+
+    async fn request(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Bytes,
+        content_type: &str,
+        headers: &[(&str, &str)],
+        timeout: Duration,
+    ) -> ClientResult<Bytes> {
         let label = format!("{method} {path}");
-        let request = Request::builder()
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header(header::HOST, &self.host)
-            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_TYPE, content_type);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request
             .body(Full::new(body))
             .map_err(|e| format!("{label}: {e}"))?;
-        let response = tokio::time::timeout(REQUEST_TIMEOUT, self.sender.send_request(request))
+        let response = tokio::time::timeout(timeout, self.sender.send_request(request))
             .await
             .map_err(|_| format!("{label}: Zeitüberschreitung"))?
             .map_err(|e| format!("{label}: {e}"))?;

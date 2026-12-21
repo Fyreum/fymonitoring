@@ -18,11 +18,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::auth::{self, Auth};
 use crate::poller::Pollers;
 use crate::store::{Db, DiskBucket, ScoutPatch, ScoutView};
+use crate::updates::{ReleaseInfo, UpdateError, Updater};
 use crate::{BUILD, log, now_ms};
+
+/// So lange nach dem Update wartet der Poller, bevor er den neu startenden Scout abfragt.
+const POLL_AFTER_UPDATE: Duration = Duration::from_secs(8);
 
 pub struct ApiState {
     pub db: Db,
     pub pollers: Arc<Pollers>,
+    pub updater: Arc<Updater>,
     pub fingerprint: Fingerprint,
     pub poll_interval_secs: u32,
     pub scout_dir: PathBuf,
@@ -42,6 +47,7 @@ pub fn router(state: Shared) -> Router {
             get(get_scout).patch(update_scout).delete(delete_scout),
         )
         .route("/api/v1/scouts/{id}/poll", post(poll_now))
+        .route("/api/v1/scouts/{id}/update", post(update_now))
         .route("/api/v1/series", get(series))
         .route("/api/v1/auth/password", post(auth::change_password))
         .route_layer(middleware::from_fn_with_state(
@@ -64,21 +70,70 @@ struct BasecampInfo {
     protocol: u16,
     fingerprint: Fingerprint,
     poll_interval_secs: u32,
-    /// Build der Scout-Version, die dieses Basecamp verteilen könnte (noch keine).
+    /// Neuester signierter Scout-Build, den dieses Basecamp verteilen kann (über alle Targets).
     latest_scout_build: Option<Build>,
+    /// Signierte Scout-Builds je Target – Grundlage für Remote-Updates.
+    scout_releases: Vec<ReleaseInfo>,
     /// Targets, für die der Installer ein Scout-Binary vom Basecamp laden kann.
     scout_targets: Vec<&'static str>,
+    /// Scouts werden ohne Rückfrage aktualisiert (`auto_update_scouts`).
+    auto_update_scouts: bool,
 }
 
 async fn basecamp(State(state): State<Shared>) -> Json<BasecampInfo> {
+    let releases = state.updater.releases().await;
     Json(BasecampInfo {
         build: BUILD,
         protocol: PROTOCOL_VERSION,
         fingerprint: state.fingerprint,
         poll_interval_secs: state.poll_interval_secs,
-        latest_scout_build: None,
+        latest_scout_build: releases.iter().map(|r| r.build()).max(),
+        scout_releases: releases
+            .iter()
+            .map(|r| ReleaseInfo {
+                target: r.target,
+                build: r.build(),
+            })
+            .collect(),
         scout_targets: crate::install::available_targets(&state.scout_dir).await,
+        auto_update_scouts: state.updater.auto,
     })
+}
+
+/// Ein Scout samt Update-Stand (verfügbarer Build, Hinderungsgrund).
+async fn scout_view(state: &ApiState, id: i64) -> Result<ScoutView, ApiError> {
+    let mut view = state
+        .db
+        .read(move |s| s.scout(id))
+        .await?
+        .ok_or_else(not_found)?;
+    state
+        .updater
+        .annotate(std::slice::from_mut(&mut view))
+        .await;
+    Ok(view)
+}
+
+/// Spielt den neuesten signierten Build ein. Antwortet, sobald der Scout das Binary geprüft und
+/// installiert hat; er startet dann neu, der nächste Abruf zeigt den neuen Build.
+async fn update_now(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+) -> Result<Json<ScoutView>, ApiError> {
+    // Eigener Task: Bricht die Web-UI die Anfrage ab, läuft das Update trotzdem zu Ende.
+    let updater = state.updater.clone();
+    let result = tokio::spawn(async move { updater.update(id).await })
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    match result {
+        Ok(_) => {
+            state.pollers.start_after(id, POLL_AFTER_UPDATE);
+            Ok(Json(scout_view(&state, id).await?))
+        }
+        Err(UpdateError::NotFound) => Err(not_found()),
+        Err(UpdateError::Conflict(message)) => Err(ApiError::new(StatusCode::CONFLICT, message)),
+        Err(UpdateError::Failed(message)) => Err(ApiError::new(StatusCode::BAD_GATEWAY, message)),
+    }
 }
 
 /// Fragt einen Scout sofort ab, statt die Wartezeit nach Fehlern abzuwarten.
@@ -95,19 +150,16 @@ async fn poll_now(
 }
 
 async fn list_scouts(State(state): State<Shared>) -> Result<Json<Vec<ScoutView>>, ApiError> {
-    Ok(Json(state.db.read(|s| s.scouts()).await?))
+    let mut views = state.db.read(|s| s.scouts()).await?;
+    state.updater.annotate(&mut views).await;
+    Ok(Json(views))
 }
 
 async fn get_scout(
     State(state): State<Shared>,
     Path(id): Path<i64>,
 ) -> Result<Json<ScoutView>, ApiError> {
-    state
-        .db
-        .read(move |s| s.scout(id))
-        .await?
-        .map(Json)
-        .ok_or_else(not_found)
+    Ok(Json(scout_view(&state, id).await?))
 }
 
 #[derive(Deserialize)]
@@ -136,11 +188,7 @@ async fn add_scout(
         .map_err(|e| conflict_on_unique(e, &address))?;
     log::info(format_args!("Scout {id} hinzugefügt: {address}"));
     state.pollers.start(id);
-    let view = state
-        .db
-        .read(move |s| s.scout(id))
-        .await?
-        .ok_or_else(not_found)?;
+    let view = scout_view(&state, id).await?;
     Ok((StatusCode::CREATED, Json(view)))
 }
 
@@ -191,12 +239,7 @@ async fn update_scout(
     if reconnect {
         state.pollers.start(id);
     }
-    let view = state
-        .db
-        .read(move |s| s.scout(id))
-        .await?
-        .ok_or_else(not_found)?;
-    Ok(Json(view))
+    Ok(Json(scout_view(&state, id).await?))
 }
 
 async fn delete_scout(

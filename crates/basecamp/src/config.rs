@@ -37,8 +37,11 @@ pub struct Config {
     /// Wie lange Messwerte aufbewahrt werden.
     pub retention_days: u32,
     /// Scout-Binaries für den Installer als `<scout_dir>/<target>/fyscout`.
-    /// Default: `<data_dir>/scout`.
+    /// Default: `<data_dir>/scout`. Neben jedem Binary liegt dessen Signatur `fyscout.sig`.
     pub scout_dir: Option<PathBuf>,
+    /// Scouts automatisch auf den neuesten Build aus `scout_dir` aktualisieren, sobald sie mit
+    /// älterem Build abgefragt werden (nur mit Scope `update`). Default: aus, Updates per Web-UI.
+    pub auto_update_scouts: bool,
 }
 
 impl Default for Config {
@@ -49,6 +52,7 @@ impl Default for Config {
             poll_interval_secs: 10,
             retention_days: 30,
             scout_dir: None,
+            auto_update_scouts: false,
         }
     }
 }
@@ -104,7 +108,17 @@ mod tests {
         ] {
             let config: Config = toml::from_str(text).unwrap();
             config.validate().unwrap();
+            assert!(!config.auto_update_scouts, "Auto-Update ist Opt-in");
         }
+    }
+
+    #[test]
+    fn older_configs_still_parse() {
+        // Konfigurationen von vor den Remote-Updates kennen auto_update_scouts nicht.
+        let config: Config = toml::from_str("poll_interval_secs = 5").unwrap();
+        assert!(!config.auto_update_scouts);
+        let config: Config = toml::from_str("auto_update_scouts = true").unwrap();
+        assert!(config.auto_update_scouts);
     }
 
     #[test]

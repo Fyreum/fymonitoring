@@ -2,7 +2,9 @@
 # Baut fyscout als statisches musl-Binary (x86_64) in einem Alpine-Container → dist/fyscout.
 # Funktioniert unter Linux und in Git Bash unter Windows; braucht nur Docker.
 #
-# Verwendung: scripts/build-scout.sh [build-nummer]
+# Mit FY_UPDATE_PUBKEY (Ausgabe von `fysign pubkey`) nimmt der Scout signierte Remote-Updates an.
+#
+# Verwendung: [FY_UPDATE_PUBKEY=<key>] scripts/build-scout.sh [build-nummer]
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -18,6 +20,7 @@ MSYS_NO_PATHCONV=1 docker run --rm \
     -w /src \
     -e CARGO_TARGET_DIR=/target \
     -e FY_BUILD="$BUILD" \
+    -e FY_UPDATE_PUBKEY="${FY_UPDATE_PUBKEY:-}" \
     rust:1-alpine \
     sh -c 'apk add --no-cache musl-dev >/dev/null \
         && cargo build --release --locked -p fyscout \

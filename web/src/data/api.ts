@@ -1,6 +1,6 @@
 // Client für die REST-API des Basecamps (crates/basecamp/src/api.rs).
 
-import type { Scope, Scout, ScoutDetail } from "./model";
+import type { Scope, Scout, ScoutDetail, UpdateBlocker, UpdateInfo, UpdateState } from "./model";
 
 export interface ApiUser {
   name: string;
@@ -17,9 +17,24 @@ export interface ApiBasecamp {
   protocol: number;
   fingerprint: string;
   poll_interval_secs: number;
+  /** Neuester signierter Scout-Build über alle Targets */
   latest_scout_build: number | null;
+  /** Signierte Scout-Builds je Target – Grundlage für Remote-Updates */
+  scout_releases: { target: string; build: number }[];
   /** Targets, für die der Installer ein Scout-Binary vom Basecamp laden kann */
   scout_targets: string[];
+  /** Scouts werden ohne Rückfrage aktualisiert */
+  auto_update_scouts: boolean;
+}
+
+interface ApiUpdate {
+  available_build: number | null;
+  blocker: UpdateBlocker | null;
+  state: UpdateState | null;
+  target_build: number | null;
+  error: string | null;
+  changed_ms: number | null;
+  failed_build: number | null;
 }
 
 interface ApiDisk {
@@ -63,6 +78,9 @@ export interface ApiScout {
   last_contact_ms: number | null;
   last_sample_ms: number | null;
   last_error: string | null;
+  /** Public Key, gegen den der Scout Updates prüft; null = Build ohne Schlüssel */
+  update_key: string | null;
+  update: ApiUpdate;
   latest: ApiLatest | null;
   disks: ApiDisk[];
 }
@@ -187,6 +205,11 @@ export const api = {
   deleteScout: (id: number) => request<void>(`/api/v1/scouts/${id}`, { method: "DELETE" }),
   /** Sofort neu abfragen, statt die Wartezeit nach Fehlern abzuwarten */
   pollNow: (id: number) => request<void>(`/api/v1/scouts/${id}/poll`, { method: "POST" }),
+  /**
+   * Spielt den neuesten Scout-Build ein. Antwortet, sobald der Scout das Binary geprüft und
+   * installiert hat; er startet dann neu.
+   */
+  updateNow: (id: number) => request<ApiScout>(`/api/v1/scouts/${id}/update`, { method: "POST" }),
   series: ({ fromMs, stepMs, scout }: SeriesQuery, signal?: AbortSignal) =>
     request<ApiSeries>(
       `/api/v1/series?from=${fromMs}&step=${stepMs}${scout != null ? `&scout=${scout}` : ""}`,
@@ -197,6 +220,18 @@ export const api = {
 /** Führt Stammdaten und Zeitreihe zu den Scouts der UI zusammen. */
 export function toScouts(scouts: ApiScout[], series: ApiSeries): Scout[] {
   return scouts.map((s) => toScout(s, series));
+}
+
+function toUpdate(u: ApiUpdate | undefined): UpdateInfo {
+  return {
+    availableBuild: u?.available_build ?? null,
+    blocker: u?.blocker ?? null,
+    state: u?.state ?? null,
+    targetBuild: u?.target_build ?? null,
+    error: u?.error ?? null,
+    changedMs: u?.changed_ms ?? null,
+    failedBuild: u?.failed_build ?? null,
+  };
 }
 
 function toScout(s: ApiScout, series: ApiSeries): Scout {
@@ -210,6 +245,7 @@ function toScout(s: ApiScout, series: ApiSeries): Scout {
     target: s.target ?? "",
     build: s.build,
     scope: s.scope ?? "read_only",
+    update: toUpdate(s.update),
     tags: s.tags,
     lastSeenMs: s.last_contact_ms,
     error: s.last_error,

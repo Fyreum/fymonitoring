@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { api, toScouts } from "./api";
 import { refreshIntervalMs, stepFor, type Mode } from "./basecamp";
-import { demoScouts, LATEST_SCOUT_BUILD } from "./mock";
+import { demoScouts } from "./mock";
 import type { Scout } from "./model";
 import { usePolling } from "./usePolling";
 
@@ -13,8 +13,6 @@ export type FleetSource = "loading" | "live" | "demo";
 export interface Fleet {
   source: FleetSource;
   scouts: Scout[];
-  /** Neuester verfügbarer Scout-Build, null wenn unbekannt */
-  latestBuild: number | null;
   /** Zeitpunkt der Daten; Bezug für Status und relative Zeitangaben */
   nowMs: number;
   /** Letzter Ladefehler im Live-Betrieb; die zuletzt geladenen Daten bleiben sichtbar. */
@@ -60,12 +58,6 @@ export function useFleet(mode: Mode, rangeS: number): Fleet {
   return {
     source: mode.kind === "live" && snapshot == null ? "loading" : mode.kind,
     scouts: snapshot?.scouts ?? [],
-    latestBuild:
-      mode.kind === "live"
-        ? mode.info.latest_scout_build
-        : mode.kind === "demo"
-          ? LATEST_SCOUT_BUILD
-          : null,
     nowMs: snapshot?.nowMs ?? 0,
     error,
     refresh,

@@ -11,8 +11,12 @@ pub const PATH_INFO: &str = "/v1/info";
 pub const PATH_SAMPLES: &str = "/v1/samples";
 /// `POST` mit [`AckRequest`] → `204 No Content`
 pub const PATH_ACK: &str = "/v1/ack";
-/// `POST`, Body = rohes Scout-Binary, Metadaten in den `HEADER_UPDATE_*`-Headern.
-/// Nur erlaubt mit [`crate::Scope::Update`].
+/// `POST`, Body = rohes Scout-Binary, Metadaten in den `HEADER_UPDATE_*`-Headern,
+/// `Content-Length` ist Pflicht → [`UpdateAccepted`]; danach startet der Scout neu.
+/// Nur erlaubt mit [`crate::Scope::Update`] und `allow_updates = true` am Scout.
+///
+/// Pfad und Header bleiben über Protokollversionen hinweg gleich, damit auch Scouts mit
+/// veraltetem Protokoll noch aktualisiert werden können.
 pub const PATH_UPDATE: &str = "/v1/update";
 
 /// Seitengröße, wenn [`SamplesQuery::limit`] fehlt.
@@ -24,8 +28,11 @@ pub const MAX_PAGE_SIZE: u32 = 2_000;
 pub const HEADER_UPDATE_BUILD: &str = "x-fy-build";
 /// Target-Triple des gesendeten Binaries; muss zum Scout passen.
 pub const HEADER_UPDATE_TARGET: &str = "x-fy-target";
-/// Ed25519-Signatur über das Binary, Base64.
+/// Ed25519-Signatur (Base64) über Target, Build und SHA-256 des Binaries, wie `fysign` sie
+/// erzeugt (Format: `fy_sign::Manifest`).
 pub const HEADER_UPDATE_SIGNATURE: &str = "x-fy-signature";
+/// Obergrenze für ein Scout-Binary (aktuell ≈ 3 MB).
+pub const MAX_UPDATE_SIZE: u64 = 32 * 1024 * 1024;
 
 /// Query-Parameter für `GET /v1/samples`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,4 +56,11 @@ pub struct SamplesPage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AckRequest {
     pub seq: u64,
+}
+
+/// Antwort auf `POST /v1/update`: Das Binary ist installiert, der Scout beendet sich gleich
+/// und wird von systemd mit dem neuen Build gestartet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateAccepted {
+    pub build: crate::Build,
 }

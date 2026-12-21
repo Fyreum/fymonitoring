@@ -75,8 +75,12 @@ echo "==> Scout für $TARGET herunterladen"
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 download "$BASE_URL/scout/$TARGET/fyscout" "$tmp"
-# TODO: Ed25519-Signatur prüfen, sobald Releases signiert werden.
-install -m 0755 "$tmp" "$INSTALL_DIR/fyscout"
+# TODO: Signatur (scout/<target>/fyscout.sig) schon hier prüfen. Remote-Updates prüft der
+# Scout selbst gegen seinen einkompilierten Schlüssel.
+install -m 0755 "$tmp" "$INSTALL_DIR/fyscout.new"
+mv -f "$INSTALL_DIR/fyscout.new" "$INSTALL_DIR/fyscout"
+# Neu installiert: Stand eines früheren Remote-Updates (Startversuche, Rollback) verwerfen.
+rm -f "$INSTALL_DIR/fyscout.pending" "$INSTALL_DIR/fyscout.failed"
 
 if [ ! -f "$CONFIG_DIR/config.toml" ]; then
     echo "==> Standard-Konfiguration"

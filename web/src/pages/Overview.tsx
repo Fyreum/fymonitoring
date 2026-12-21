@@ -191,7 +191,6 @@ export function Overview({ mode, range, onRangeChange }: Props) {
         status={status}
         onStatusChange={setStatus}
         nowMs={nowMs}
-        latestBuild={fleetData.latestBuild}
         onAdd={() => setAdding(true)}
       />
       <AddScoutDialog

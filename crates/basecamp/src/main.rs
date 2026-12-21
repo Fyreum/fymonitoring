@@ -6,6 +6,7 @@ mod install;
 mod log;
 mod poller;
 mod store;
+mod updates;
 mod users;
 mod web;
 
@@ -212,9 +213,22 @@ fn serve(config_path: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
     runtime.block_on(async move {
+        let identity = Arc::new(identity);
+        let updater = updates::Updater::new(
+            db.clone(),
+            identity.clone(),
+            config.scout_dir(),
+            config.auto_update_scouts,
+        );
+        if config.auto_update_scouts {
+            log::info(format_args!(
+                "Scouts werden automatisch aktualisiert (auto_update_scouts)"
+            ));
+        }
         let pollers = Pollers::new(
             db.clone(),
-            Arc::new(identity),
+            identity,
+            updater.clone(),
             Duration::from_secs(config.poll_interval_secs.into()),
         );
         let ids = db.read(|s| s.scout_ids()).await.map_err(|e| e.to_string())?;
@@ -226,6 +240,7 @@ fn serve(config_path: &Path) -> Result<(), String> {
         let state = Arc::new(ApiState {
             db: db.clone(),
             pollers,
+            updater,
             fingerprint,
             poll_interval_secs: config.poll_interval_secs,
             scout_dir: config.scout_dir(),

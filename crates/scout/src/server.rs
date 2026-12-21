@@ -6,13 +6,14 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::extract::{FromRequestParts, Query, State};
 use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use fy_protocol::api::{self, AckRequest, SamplesQuery};
+use fy_protocol::api::{self, AckRequest, SamplesQuery, UpdateAccepted};
 use fy_protocol::{Fingerprint, PROTOCOL_VERSION, Scope, ScoutInfo};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
@@ -26,6 +27,7 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
 use crate::store::Store;
+use crate::update::Updater;
 use crate::{BUILD, TARGET, log, now_ms};
 use fy_tls::{Identity, fingerprint_of};
 
@@ -43,6 +45,7 @@ pub struct AppState {
     pub sample_interval_secs: u32,
     pub retention_hours: u32,
     pub allow_updates: bool,
+    pub updater: Updater,
 }
 
 impl AppState {
@@ -179,6 +182,8 @@ async fn info(State(state): State<Shared>, caller: Caller) -> Json<ScoutInfo> {
         updates_enabled: state.allow_updates,
         sample_interval_secs: state.sample_interval_secs,
         retention_hours: state.retention_hours,
+        update_key: state.updater.key.map(|k| k.to_string()),
+        failed_update: state.updater.failed,
     })
 }
 
@@ -207,33 +212,49 @@ async fn ack(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn update(State(state): State<Shared>, caller: Caller) -> ApiError {
+/// Nimmt ein signiertes Binary an (siehe `update.rs`). Scope und `allow_updates` werden
+/// geprüft, bevor ein Byte des Bodys gelesen wird.
+async fn update(
+    State(state): State<Shared>,
+    caller: Caller,
+    headers: HeaderMap,
+    body: Body,
+) -> Result<Json<UpdateAccepted>, ApiError> {
     if !state.allow_updates {
-        ApiError::new(
+        return Err(ApiError::new(
             StatusCode::FORBIDDEN,
-            "Updates sind auf diesem Scout deaktiviert",
-        )
-    } else if !caller.scope.allows_update() {
-        ApiError::new(
+            "Updates sind auf diesem Scout deaktiviert (allow_updates = false)",
+        ));
+    }
+    if !caller.scope.allows_update() {
+        return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "Dieses Basecamp darf nur lesen (Scope read_only)",
-        )
-    } else {
-        ApiError::new(
-            StatusCode::NOT_IMPLEMENTED,
-            "Remote-Updates sind noch nicht implementiert",
-        )
+        ));
     }
+    let build = state
+        .updater
+        .receive(&headers, body)
+        .await
+        .inspect_err(|e| {
+            log::warn(format_args!(
+                "Update von {} abgelehnt: {}",
+                caller.fingerprint, e.message
+            ))
+        })?;
+    state.updater.schedule_restart();
+    Ok(Json(UpdateAccepted { build }))
 }
 
 /// Fehlerantwort als `{"error": "…"}`.
-struct ApiError {
-    status: StatusCode,
-    message: String,
+#[derive(Debug)]
+pub struct ApiError {
+    pub status: StatusCode,
+    pub message: String,
 }
 
 impl ApiError {
-    fn new(status: StatusCode, message: impl Into<String>) -> Self {
+    pub fn new(status: StatusCode, message: impl Into<String>) -> Self {
         ApiError {
             status,
             message: message.into(),

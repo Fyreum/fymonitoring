@@ -15,6 +15,12 @@ poll_interval_secs = 10
 retention_days = 30
 
 # Scout-Binaries, die der Scout-Installer vom Basecamp lädt, abgelegt als
-# <scout_dir>/<target>/fyscout, z. B. x86_64-unknown-linux-musl/fyscout.
-# install-basecamp.sh legt sie hier ab. Ohne Angabe: <data_dir>/scout
+# <scout_dir>/<target>/fyscout, z. B. x86_64-unknown-linux-musl/fyscout, daneben die
+# Signatur fyscout.sig für Remote-Updates. install-basecamp.sh legt sie hier ab.
+# Ohne Angabe: <data_dir>/scout
 scout_dir = "/opt/fybasecamp/scout"
+
+# Scouts automatisch auf den neuesten Build aus scout_dir aktualisieren, sobald sie
+# abgefragt werden – nur Scouts, die beim Einrichten Remote-Updates erlaubt haben
+# (Scope "update", allow_updates = true). Ohne diese Option per Web-UI („Update“).
+auto_update_scouts = false

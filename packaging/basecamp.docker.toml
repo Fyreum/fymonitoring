@@ -14,3 +14,6 @@ retention_days = 30
 
 # Im Image enthaltene Scout-Binaries für alle unterstützten Architekturen.
 scout_dir = "/usr/share/fybasecamp/scout"
+
+# Scouts automatisch auf den Build aus dem Image aktualisieren (siehe packaging/basecamp.toml).
+auto_update_scouts = false

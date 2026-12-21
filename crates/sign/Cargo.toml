@@ -1,0 +1,22 @@
+[package]
+name = "fy-sign"
+description = "Ed25519-Signaturen für Scout-Updates: Bibliothek für Scout und Basecamp, Werkzeug fysign"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fysign"
+path = "src/main.rs"
+
+[dependencies]
+fy-protocol.workspace = true
+serde.workspace = true
+# Beide liegen ohnehin im Abhängigkeitsbaum (ring für TLS, base64 über rcgen/pem).
+base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+ring = { version = "0.17.14", default-features = false, features = ["alloc"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
