@@ -1,0 +1,18 @@
+# FyMonitoring Scout – Konfiguration (/etc/fyscout/config.toml)
+
+# Adresse und Port, auf denen der Scout für Basecamps erreichbar ist (HTTPS mit mTLS).
+listen = "0.0.0.0:7443"
+
+# Messintervall in Sekunden.
+sample_interval_secs = 10
+
+# Spätestens nach so vielen Stunden werden Messwerte gelöscht,
+# auch wenn noch nicht jedes Basecamp sie abgeholt hat.
+retention_hours = 24
+
+# Globaler Schalter: false = kein Basecamp darf Updates einspielen,
+# unabhängig vom beim Pairing vergebenen Scope.
+allow_updates = true
+
+# Optional: angezeigter Name statt des Hostnamens.
+# name = "web-01"

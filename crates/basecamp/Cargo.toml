@@ -1,0 +1,10 @@
+[package]
+name = "fybasecamp"
+description = "FyMonitoring Basecamp – fragt Scouts ab, speichert und visualisiert"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fy-protocol.workspace = true

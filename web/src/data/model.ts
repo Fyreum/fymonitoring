@@ -1,0 +1,108 @@
+// Datenmodell der Web-UI und abgeleitete Werte (Status, Aggregate).
+// Wird später von der Basecamp-API befüllt; bis dahin liefert mock.ts Demo-Daten.
+
+export type Scope = "update" | "read_only";
+export type ScoutStatus = "online" | "warning" | "critical" | "offline";
+export type Level = "ok" | "warning" | "critical";
+
+export interface DiskInfo {
+  mount: string;
+  usedBytes: number;
+  totalBytes: number;
+}
+
+export interface Scout {
+  id: string;
+  /** Anzeigename; Default ist der Hostname, im Basecamp umbenennbar. */
+  name: string;
+  hostname: string;
+  target: string;
+  build: number;
+  scope: Scope;
+  tags: string[];
+  lastSeenMs: number;
+  cores: number;
+  memTotalBytes: number;
+  disks: DiskInfo[];
+  /** Zeitreihe im uPlot-Format: Zeit in Sekunden, Werte in Prozent, null = keine Daten. */
+  series: {
+    t: number[];
+    cpu: (number | null)[];
+    mem: (number | null)[];
+  };
+}
+
+/** Schwellenwerte [Warnung, kritisch] in Prozent (siehe DESIGN.md 2.2). */
+export const THRESHOLDS = {
+  cpu: [75, 90],
+  mem: [75, 90],
+  disk: [85, 95],
+} as const satisfies Record<string, readonly [number, number]>;
+
+/** Ab so langer Funkstille gilt ein Scout als offline. */
+export const OFFLINE_AFTER_MS = 2 * 60_000;
+
+export function level(value: number, [warn, crit]: readonly [number, number]): Level {
+  if (value >= crit) return "critical";
+  if (value >= warn) return "warning";
+  return "ok";
+}
+
+export function lastValue(values: (number | null)[]): number | null {
+  for (let i = values.length - 1; i >= 0; i--) {
+    const v = values[i];
+    if (v != null) return v;
+  }
+  return null;
+}
+
+export function diskPct(disk: DiskInfo): number {
+  return disk.totalBytes > 0 ? (disk.usedBytes / disk.totalBytes) * 100 : 0;
+}
+
+/** Die am stärksten belegte Disk eines Scouts. */
+export function fullestDisk(scout: Scout): DiskInfo | null {
+  return scout.disks.reduce<DiskInfo | null>(
+    (max, d) => (max == null || diskPct(d) > diskPct(max) ? d : max),
+    null,
+  );
+}
+
+export function scoutStatus(scout: Scout, nowMs: number): ScoutStatus {
+  if (nowMs - scout.lastSeenMs > OFFLINE_AFTER_MS) return "offline";
+  const levels: Level[] = [
+    level(lastValue(scout.series.cpu) ?? 0, THRESHOLDS.cpu),
+    level(lastValue(scout.series.mem) ?? 0, THRESHOLDS.mem),
+    ...scout.disks.map((d) => level(diskPct(d), THRESHOLDS.disk)),
+  ];
+  if (levels.includes("critical")) return "critical";
+  if (levels.includes("warning")) return "warning";
+  return "online";
+}
+
+/** Durchschnitt über alle Scouts je Zeitpunkt (alle Scouts teilen dieselbe Zeitachse). */
+export function fleetAverage(scouts: Scout[], key: "cpu" | "mem"): (number | null)[] {
+  const length = scouts[0]?.series.t.length ?? 0;
+  const out: (number | null)[] = new Array(length);
+  for (let i = 0; i < length; i++) {
+    let sum = 0;
+    let count = 0;
+    for (const s of scouts) {
+      const v = s.series[key][i];
+      if (v != null) {
+        sum += v;
+        count++;
+      }
+    }
+    out[i] = count > 0 ? sum / count : null;
+  }
+  return out;
+}
+
+/** Index, ab dem eine Zeitachse die letzten `rangeS` Sekunden abdeckt. */
+export function rangeStart(t: number[], rangeS: number): number {
+  if (t.length === 0) return 0;
+  const from = t[t.length - 1] - rangeS;
+  const idx = t.findIndex((x) => x >= from);
+  return idx < 0 ? 0 : idx;
+}

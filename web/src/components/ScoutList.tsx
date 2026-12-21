@@ -1,0 +1,269 @@
+import { CircleArrowUp, Lock, Search, X } from "lucide-react";
+
+import { LATEST_SCOUT_BUILD } from "../data/mock";
+import {
+  diskPct,
+  fullestDisk,
+  lastValue,
+  THRESHOLDS,
+  type Scout,
+  type ScoutStatus,
+} from "../data/model";
+import { formatRelative } from "../format";
+import { Card, Chip, StatusBadge, StatusDot, statusLabel, UsageBar } from "./ui";
+
+export type StatusFilter = "all" | ScoutStatus;
+
+export interface ScoutRow {
+  scout: Scout;
+  status: ScoutStatus;
+}
+
+interface Props {
+  rows: ScoutRow[];
+  /** Anzahl je Status über alle Scouts (unabhängig vom Statusfilter) */
+  counts: Record<StatusFilter, number>;
+  query: string;
+  onQueryChange: (query: string) => void;
+  status: StatusFilter;
+  onStatusChange: (status: StatusFilter) => void;
+  nowMs: number;
+}
+
+const STATUS_FILTERS: StatusFilter[] = ["all", "online", "warning", "critical", "offline"];
+
+export function ScoutList({
+  rows,
+  counts,
+  query,
+  onQueryChange,
+  status,
+  onStatusChange,
+  nowMs,
+}: Props) {
+  return (
+    <Card className="flex min-w-0 flex-col gap-4 !p-0">
+      <div className="flex flex-col gap-3 px-4 pt-4 sm:px-5 sm:pt-5 lg:flex-row lg:items-center lg:justify-between">
+        <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Scouts</h2>
+        <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="-mx-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+            {STATUS_FILTERS.map((f) => (
+              <Chip
+                key={f}
+                active={status === f}
+                onClick={() => onStatusChange(f)}
+                count={counts[f]}
+              >
+                {f === "all" ? "Alle" : statusLabel(f)}
+              </Chip>
+            ))}
+          </div>
+          <SearchField value={query} onChange={onQueryChange} />
+        </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="px-5 pt-6 pb-10 text-center text-sm text-fg-secondary">
+          Keine Scouts für diesen Filter.
+        </p>
+      ) : (
+        <>
+          <ScoutTable rows={rows} nowMs={nowMs} />
+          <ul className="flex flex-col gap-2 px-3 pb-3 md:hidden">
+            {rows.map((row) => (
+              <ScoutCard key={row.scout.id} {...row} nowMs={nowMs} />
+            ))}
+          </ul>
+        </>
+      )}
+    </Card>
+  );
+}
+
+function SearchField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="relative flex h-9 w-full items-center sm:w-64">
+      <Search
+        className="pointer-events-none absolute left-3 size-4 text-fg-muted"
+        aria-hidden="true"
+      />
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Name, Host oder Tag"
+        aria-label="Scouts durchsuchen"
+        className="h-full w-full rounded-full border border-border bg-surface-sunken pr-9 pl-9 text-sm text-fg placeholder:text-fg-muted focus:border-border-strong focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label="Suche leeren"
+          className="absolute right-2 grid size-6 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </label>
+  );
+}
+
+function metrics(scout: Scout) {
+  const disk = fullestDisk(scout);
+  return {
+    cpu: lastValue(scout.series.cpu),
+    mem: lastValue(scout.series.mem),
+    disk: disk ? diskPct(disk) : null,
+    diskMount: disk?.mount,
+  };
+}
+
+function ScoutTable({ rows, nowMs }: { rows: ScoutRow[]; nowMs: number }) {
+  return (
+    <div className="hidden pb-2 md:block">
+      <table className="w-full table-fixed border-collapse text-left text-sm">
+        <thead>
+          <tr className="eyebrow">
+            <th className="w-[26%] py-2 pr-3 pl-5 font-medium">Scout</th>
+            <th className="hidden w-[16%] px-3 py-2 font-medium xl:table-cell">Tags</th>
+            <th className="px-3 py-2 font-medium">CPU</th>
+            <th className="px-3 py-2 font-medium">RAM</th>
+            <th className="px-3 py-2 font-medium">Disk</th>
+            <th className="w-[13%] px-3 py-2 font-medium">Version</th>
+            <th className="w-[12%] py-2 pr-5 pl-3 text-right font-medium">Zuletzt</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ scout, status }) => {
+            const m = metrics(scout);
+            const offline = status === "offline";
+            return (
+              <tr
+                key={scout.id}
+                className="border-t border-border transition-colors duration-150 hover:bg-surface-hover"
+              >
+                <td className="py-3 pr-3 pl-5">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <StatusDot status={status} />
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-fg">{scout.name}</div>
+                      <div className="truncate font-mono text-xs text-fg-muted">
+                        {scout.hostname}
+                      </div>
+                    </div>
+                    <span className="sr-only">{statusLabel(status)}</span>
+                  </div>
+                </td>
+                <td className="hidden px-3 py-3 xl:table-cell">
+                  <Tags tags={scout.tags} />
+                </td>
+                <td className="px-3 py-3">
+                  <UsageBar
+                    value={offline ? null : m.cpu}
+                    thresholds={THRESHOLDS.cpu}
+                    label="CPU"
+                  />
+                </td>
+                <td className="px-3 py-3">
+                  <UsageBar
+                    value={offline ? null : m.mem}
+                    thresholds={THRESHOLDS.mem}
+                    label="RAM"
+                  />
+                </td>
+                <td className="px-3 py-3">
+                  <UsageBar
+                    value={m.disk}
+                    thresholds={THRESHOLDS.disk}
+                    label={`Disk ${m.diskMount ?? ""}`}
+                  />
+                </td>
+                <td className="px-3 py-3">
+                  <Version scout={scout} />
+                </td>
+                <td className="py-3 pr-5 pl-3 text-right text-[13px] whitespace-nowrap text-fg-secondary">
+                  {formatRelative(scout.lastSeenMs, nowMs)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ScoutCard({ scout, status, nowMs }: ScoutRow & { nowMs: number }) {
+  const m = metrics(scout);
+  const offline = status === "offline";
+  return (
+    <li className="flex flex-col gap-3 rounded-tile bg-surface-raised p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="truncate font-medium">{scout.name}</div>
+          <div className="truncate font-mono text-xs text-fg-muted">{scout.hostname}</div>
+        </div>
+        <StatusBadge status={status} />
+      </div>
+      <dl className="grid grid-cols-[3rem_1fr] items-center gap-x-3 gap-y-2 text-xs text-fg-secondary">
+        <dt>CPU</dt>
+        <dd>
+          <UsageBar value={offline ? null : m.cpu} thresholds={THRESHOLDS.cpu} label="CPU" />
+        </dd>
+        <dt>RAM</dt>
+        <dd>
+          <UsageBar value={offline ? null : m.mem} thresholds={THRESHOLDS.mem} label="RAM" />
+        </dd>
+        <dt>Disk</dt>
+        <dd>
+          <UsageBar value={m.disk} thresholds={THRESHOLDS.disk} label="Disk" />
+        </dd>
+      </dl>
+      <div className="flex items-center justify-between gap-3 text-xs text-fg-secondary">
+        <Version scout={scout} />
+        <span>{formatRelative(scout.lastSeenMs, nowMs)}</span>
+      </div>
+    </li>
+  );
+}
+
+function Tags({ tags }: { tags: string[] }) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {tags.map((t) => (
+        <span
+          key={t}
+          className="rounded-full bg-surface-raised px-2 py-0.5 font-mono text-[11px] text-fg-secondary"
+        >
+          {t}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function Version({ scout }: { scout: Scout }) {
+  const outdated = scout.build < LATEST_SCOUT_BUILD;
+  const readOnly = scout.scope === "read_only";
+  const title = [
+    outdated ? `Update auf b${LATEST_SCOUT_BUILD} verfügbar` : "Aktuell",
+    readOnly ? "nur lesen, Remote-Updates deaktiviert" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <span
+      title={title}
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-xs ${
+        outdated ? "bg-warning/15 text-warning-fg" : "bg-surface-raised text-fg-secondary"
+      }`}
+    >
+      b{scout.build}
+      {outdated && <CircleArrowUp className="size-3.5" aria-hidden="true" />}
+      {readOnly && <Lock className="size-3" aria-hidden="true" />}
+      <span className="sr-only">{title}</span>
+    </span>
+  );
+}

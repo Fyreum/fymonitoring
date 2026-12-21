@@ -1,0 +1,10 @@
+[package]
+name = "fyscout"
+description = "FyMonitoring Scout – sammelt Metriken auf einem Server"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+fy-protocol.workspace = true

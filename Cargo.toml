@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/protocol", "crates/scout", "crates/basecamp"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+fy-protocol = { path = "crates/protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Der Scout soll klein und sparsam sein.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

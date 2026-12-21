@@ -1,0 +1,34 @@
+[Unit]
+Description=FyMonitoring Scout
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fyscout
+Group=fyscout
+ExecStart=/opt/fyscout/fyscout run --config /etc/fyscout/config.toml
+# TODO: ExecStartPre-Schritt, der nach wiederholten Abstürzen fyscout.prev wiederherstellt.
+Restart=always
+RestartSec=5
+
+# Ressourcen-Obergrenze als Sicherheitsnetz; der Scout soll weit darunter bleiben.
+MemoryMax=32M
+TasksMax=16
+
+# Hardening. /opt/fyscout bleibt beschreibbar, damit Self-Updates möglich sind.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/fyscout /opt/fyscout
+ReadOnlyPaths=/etc/fyscout
+
+[Install]
+WantedBy=multi-user.target
