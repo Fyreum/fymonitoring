@@ -16,7 +16,7 @@ use serde::Serialize;
 pub use rusqlite::Error;
 pub type Result<T> = std::result::Result<T, Error>;
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE scouts (
@@ -98,8 +98,130 @@ CREATE TABLE sessions (
 CREATE INDEX sessions_by_user ON sessions (user_id);
 ";
 
+/// Verdichtete Messwerte für lange Zeiträume (siehe `rollup.rs`): je Scout und Minute, zehn
+/// Minuten bzw. Stunde Mittel-, Minimal- und Höchstwerte. Prozentwerte als ganze Zehntelprozent,
+/// Load in Hundertsteln, Netz in Byte/s – ganze Zahlen belegen in SQLite 1–4 statt 8 Byte.
+///
+/// `rollup_pending` merkt sich per Trigger jede Stunde, in die neue Rohwerte geschrieben wurden –
+/// auch Stunden weit in der Vergangenheit, wenn ein Scout nach einem Ausfall seinen Puffer
+/// liefert. Der Rollup-Task rechnet diese Stunden neu. Vorhandene Rohwerte werden beim Migrieren
+/// vorgemerkt und so nachgetragen.
+const SCHEMA_V3: &str = "
+CREATE TABLE samples_1m (
+    scout_id   INTEGER NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+    -- Beginn des Fensters
+    ts_ms      INTEGER NOT NULL,
+    -- Anzahl Rohwerte im Fenster (Gewicht beim weiteren Verdichten)
+    n          INTEGER NOT NULL,
+    cpu_avg    INTEGER NOT NULL,
+    cpu_min    INTEGER NOT NULL,
+    cpu_max    INTEGER NOT NULL,
+    mem_avg    INTEGER,
+    mem_min    INTEGER,
+    mem_max    INTEGER,
+    swap_avg   INTEGER,
+    swap_max   INTEGER,
+    load1_avg  INTEGER,
+    load1_max  INTEGER,
+    net_rx_avg INTEGER NOT NULL,
+    net_rx_max INTEGER NOT NULL,
+    net_tx_avg INTEGER NOT NULL,
+    net_tx_max INTEGER NOT NULL,
+    PRIMARY KEY (scout_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE samples_1h (
+    scout_id   INTEGER NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+    ts_ms      INTEGER NOT NULL,
+    n          INTEGER NOT NULL,
+    cpu_avg    INTEGER NOT NULL,
+    cpu_min    INTEGER NOT NULL,
+    cpu_max    INTEGER NOT NULL,
+    mem_avg    INTEGER,
+    mem_min    INTEGER,
+    mem_max    INTEGER,
+    swap_avg   INTEGER,
+    swap_max   INTEGER,
+    load1_avg  INTEGER,
+    load1_max  INTEGER,
+    net_rx_avg INTEGER NOT NULL,
+    net_rx_max INTEGER NOT NULL,
+    net_tx_avg INTEGER NOT NULL,
+    net_tx_max INTEGER NOT NULL,
+    PRIMARY KEY (scout_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE samples_10m (
+    scout_id   INTEGER NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+    ts_ms      INTEGER NOT NULL,
+    n          INTEGER NOT NULL,
+    cpu_avg    INTEGER NOT NULL,
+    cpu_min    INTEGER NOT NULL,
+    cpu_max    INTEGER NOT NULL,
+    mem_avg    INTEGER,
+    mem_min    INTEGER,
+    mem_max    INTEGER,
+    swap_avg   INTEGER,
+    swap_max   INTEGER,
+    load1_avg  INTEGER,
+    load1_max  INTEGER,
+    net_rx_avg INTEGER NOT NULL,
+    net_rx_max INTEGER NOT NULL,
+    net_tx_avg INTEGER NOT NULL,
+    net_tx_max INTEGER NOT NULL,
+    PRIMARY KEY (scout_id, ts_ms)
+) STRICT, WITHOUT ROWID;
+
+-- Belegung wie bei df in Zehntelprozent
+CREATE TABLE disk_samples_1m (
+    scout_id INTEGER NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+    ts_ms    INTEGER NOT NULL,
+    mount    TEXT NOT NULL,
+    n        INTEGER NOT NULL,
+    used_avg INTEGER,
+    used_max INTEGER,
+    PRIMARY KEY (scout_id, ts_ms, mount)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE disk_samples_10m (
+    scout_id INTEGER NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+    ts_ms    INTEGER NOT NULL,
+    mount    TEXT NOT NULL,
+    n        INTEGER NOT NULL,
+    used_avg INTEGER,
+    used_max INTEGER,
+    PRIMARY KEY (scout_id, ts_ms, mount)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE disk_samples_1h (
+    scout_id INTEGER NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+    ts_ms    INTEGER NOT NULL,
+    mount    TEXT NOT NULL,
+    n        INTEGER NOT NULL,
+    used_avg INTEGER,
+    used_max INTEGER,
+    PRIMARY KEY (scout_id, ts_ms, mount)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE rollup_pending (
+    scout_id INTEGER NOT NULL REFERENCES scouts (id) ON DELETE CASCADE,
+    hour_ms  INTEGER NOT NULL,
+    PRIMARY KEY (scout_id, hour_ms)
+) STRICT, WITHOUT ROWID;
+
+-- Feuert nur für tatsächlich eingefügte Zeilen, nicht für ignorierte Duplikate.
+CREATE TRIGGER samples_rollup_pending AFTER INSERT ON samples
+BEGIN
+    INSERT OR IGNORE INTO rollup_pending (scout_id, hour_ms)
+    VALUES (NEW.scout_id, NEW.ts_ms - NEW.ts_ms % 3600000);
+END;
+
+INSERT OR IGNORE INTO rollup_pending (scout_id, hour_ms)
+SELECT DISTINCT scout_id, ts_ms - ts_ms % 3600000 FROM samples;
+";
+
 /// Schema-Schritte in Reihenfolge; Index + 1 = `user_version` danach.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [SCHEMA_V1, SCHEMA_V2];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3];
 
 /// SQLite speichert nur i64; Byte-Zähler passen praktisch immer hinein.
 fn i(v: u64) -> i64 {
@@ -182,11 +304,13 @@ pub struct ScoutPatch {
     pub fingerprint: Option<Option<Fingerprint>>,
 }
 
-/// Ein Zeitfenster einer Serie (Mittelwerte).
+/// Ein Zeitfenster einer Serie (Mittelwerte, dazu Höchstwerte für CPU und RAM).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bucket {
     pub index: i64,
     pub cpu: f64,
+    pub cpu_max: f64,
+    pub mem_max: Option<f64>,
     pub mem: Option<f64>,
     pub swap: Option<f64>,
     pub load1: Option<f64>,
@@ -201,7 +325,8 @@ pub struct DiskBucket {
 }
 
 pub struct Store {
-    conn: Connection,
+    /// Auch für `rollup.rs`, das auf denselben Tabellen arbeitet.
+    pub(crate) conn: Connection,
 }
 
 impl Store {
@@ -525,7 +650,9 @@ impl Store {
                     AVG(CASE WHEN swap_total > 0 THEN swap_used * 100.0 / swap_total END),
                     AVG(load1),
                     AVG(net_rx),
-                    AVG(net_tx)
+                    AVG(net_tx),
+                    MAX(cpu_pct),
+                    MAX(CASE WHEN mem_total > 0 THEN mem_used * 100.0 / mem_total END)
              FROM samples
              WHERE scout_id = ?1 AND ts_ms >= ?2 AND ts_ms < ?3
              GROUP BY bucket ORDER BY bucket",
@@ -539,6 +666,8 @@ impl Store {
                 load1: r.get(4)?,
                 net_rx: r.get(5)?,
                 net_tx: r.get(6)?,
+                cpu_max: r.get(7)?,
+                mem_max: r.get(8)?,
             })
         })?;
         rows.collect()
@@ -570,10 +699,17 @@ impl Store {
         rows.collect()
     }
 
-    /// Löscht Messwerte vor `cutoff_ms`. Liefert die Anzahl gelöschter Zeilen.
+    /// Löscht Rohwerte vor `cutoff_ms`, aber keine, die noch nicht verdichtet sind (vorgemerkte
+    /// Stunden in `rollup_pending`). Liefert die Anzahl gelöschter Zeilen.
     pub fn cleanup(&self, cutoff_ms: i64) -> Result<usize> {
         let mut deleted = 0;
         for id in self.scout_ids()? {
+            let pending: Option<i64> = self.conn.query_row(
+                "SELECT MIN(hour_ms) FROM rollup_pending WHERE scout_id = ?1",
+                [id],
+                |r| r.get(0),
+            )?;
+            let cutoff_ms = pending.map_or(cutoff_ms, |p| p.min(cutoff_ms));
             deleted += self.conn.execute(
                 "DELETE FROM samples WHERE scout_id = ?1 AND ts_ms < ?2",
                 params![id, cutoff_ms],
@@ -1055,6 +1191,8 @@ mod tests {
         );
         assert!(!store.update_scout(42, &patch).unwrap());
 
+        assert_eq!(store.cleanup(5_000).unwrap(), 0, "noch nicht verdichtet");
+        crate::rollup::roll_up_all(&mut store, 0).unwrap();
         assert_eq!(store.cleanup(5_000).unwrap(), 2, "1 Sample + 1 Disk-Zeile");
         assert!(store.delete_scout(id).unwrap());
         assert_eq!(store.series(id, 0, 100_000, 1_000).unwrap(), []);
@@ -1083,6 +1221,46 @@ mod tests {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
         assert_eq!(version, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn migration_v3_schedules_existing_samples_for_rollup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("{SCHEMA_V1} {SCHEMA_V2} PRAGMA user_version = 2;"))
+                .unwrap();
+            conn.execute_batch(
+                "INSERT INTO scouts (address, added_ms) VALUES ('a:1', 0);
+                 INSERT INTO samples (scout_id, ts_ms, cpu_pct, cores, mem_total, mem_used,
+                     mem_available, swap_total, swap_used, net_rx, net_tx)
+                 VALUES (1, 1000, 10.0, 4, 100, 50, 50, 0, 0, 1, 1),
+                        (1, 2000, 30.0, 4, 100, 50, 50, 0, 0, 1, 1),
+                        (1, 7200000, 50.0, 4, 100, 50, 50, 0, 0, 1, 1);",
+            )
+            .unwrap();
+        }
+        let mut store = Store::open(&path).unwrap();
+        let pending: i64 = store
+            .conn
+            .query_row("SELECT COUNT(*) FROM rollup_pending", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(pending, 2, "zwei Stunden vorgemerkt");
+        assert_eq!(crate::rollup::roll_up_all(&mut store, 0).unwrap(), 2);
+        let hours = crate::rollup::series(
+            &store,
+            crate::rollup::Source::Hour,
+            1,
+            0,
+            3 * 3_600_000,
+            3_600_000,
+        )
+        .unwrap();
+        assert_eq!(
+            hours.iter().map(|b| (b.index, b.cpu)).collect::<Vec<_>>(),
+            [(0, 20.0), (2, 50.0)]
+        );
     }
 
     #[test]

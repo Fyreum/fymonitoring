@@ -241,10 +241,18 @@ export function demoDetail(nowMs: number, rangeS: number, id: string): ScoutDeta
     c == null ? null : Math.round((c + 2) * 9_000 * (0.8 + rand() * 0.4)),
   );
   const netTx = netRx.map((rx) => (rx == null ? null : Math.round(rx * (0.25 + rand() * 0.1))));
+  // Spitzen je Fenster: je breiter das Fenster, desto eher ist ein kurzer Ausreißer dabei.
+  const stepS = n > 1 ? t[1] - t[0] : 0;
+  const spikeSize = Math.min(35, 4 + stepS / 60);
+  const cpuMax = cpu.map((c) =>
+    c == null ? null : round(Math.min(100, c + rand() * spikeSize + (rand() < 0.05 ? 25 : 0)), 1),
+  );
   const swapBase = (index * 3) % 9;
   const swap = cpu.map((c) => (c == null ? null : round(swapBase + rand() * 0.6, 1)));
-  // Disks wachsen um ~0,4 Prozentpunkte pro Tag auf den heutigen Stand zu.
-  const growth = (rangeS / 86_400) * 0.4;
+  // Disks wachsen im ersten Monat um ~0,4 Prozentpunkte pro Tag auf den heutigen Stand zu,
+  // davor langsamer – sonst wären sie in der Jahresansicht anfangs leer.
+  const days = rangeS / 86_400;
+  const growth = Math.min(days, 30) * 0.4 + Math.max(0, days - 30) * 0.05;
   const disks = Object.fromEntries(
     scout.disks.map((d) => {
       const now = diskPct(d);
@@ -291,6 +299,6 @@ export function demoDetail(nowMs: number, rangeS: number, id: string): ScoutDeta
         d.mount === "/mnt/tank" ? "zfs" : d.mount === "/" ? "ext4" : "xfs",
       ]),
     ),
-    series: { t, cpu, mem, swap, load1, netRx, netTx, disks },
+    series: { t, cpu, cpuMax, mem, swap, load1, netRx, netTx, disks },
   };
 }

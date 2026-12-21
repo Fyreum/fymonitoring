@@ -17,6 +17,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::auth::{self, Auth};
 use crate::poller::Pollers;
+use crate::rollup::{self, Retention};
 use crate::store::{Db, DiskBucket, ScoutPatch, ScoutView};
 use crate::{BUILD, log, now_ms};
 
@@ -27,6 +28,8 @@ pub struct ApiState {
     pub poll_interval_secs: u32,
     pub scout_dir: PathBuf,
     pub auth: Auth,
+    /// Aufbewahrung je Auflösung; bestimmt, woraus `series` liest.
+    pub retention: Retention,
 }
 
 type Shared = Arc<ApiState>;
@@ -236,6 +239,8 @@ struct SeriesResponse {
     step_ms: i64,
     /// Beginn jedes Zeitfensters in Sekunden.
     t: Vec<i64>,
+    /// Quelle der Werte: `raw`, `1m`, `10m` oder `1h` (Rollups je Minute, zehn Minuten, Stunde).
+    source: &'static str,
     scouts: BTreeMap<i64, ScoutSeries>,
 }
 
@@ -250,6 +255,11 @@ struct ScoutSeries {
     /// Belegung in Prozent je Mount; nur bei Abfrage eines einzelnen Scouts.
     #[serde(skip_serializing_if = "Option::is_none")]
     disks: Option<BTreeMap<String, Vec<Option<f64>>>>,
+    /// Höchstwerte je Fenster; nur bei Abfrage eines einzelnen Scouts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cpu_max: Option<Vec<Option<f64>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mem_max: Option<Vec<Option<f64>>>,
 }
 
 fn disk_series(rows: Vec<DiskBucket>, points: usize) -> BTreeMap<String, Vec<Option<f64>>> {
@@ -288,6 +298,10 @@ async fn series(
         .unwrap_or(range / DEFAULT_POINTS)
         .max(div_ceil(range, MAX_POINTS))
         .max(1_000);
+    // Günstigste Quelle für diese Auflösung; ab einer Minute wird `step` auf eine glatte Breite
+    // aufgerundet, die ganze Rollup-Zeilen umfasst.
+    let plan = rollup::plan(step, from, now_ms(), &state.retention);
+    let (source, step) = (plan.source, plan.step_ms);
     // Fenster an Vielfachen von `step` ausrichten, damit sich Punkte beim Nachladen nicht verschieben.
     let from = from.div_euclid(step) * step;
     let points = usize::try_from(div_ceil(to - from, step)).unwrap_or(0);
@@ -303,10 +317,10 @@ async fn series(
             ids.into_iter()
                 .map(|id| {
                     let disks = match scout {
-                        Some(_) => Some(s.disk_series(id, from, to, step)?),
+                        Some(_) => Some(rollup::disk_series(s, source, id, from, to, step)?),
                         None => None,
                     };
-                    Ok((id, s.series(id, from, to, step)?, disks))
+                    Ok((id, rollup::series(s, source, id, from, to, step)?, disks))
                 })
                 .collect::<crate::store::Result<Vec<_>>>()
         })
@@ -323,6 +337,8 @@ async fn series(
                 net_rx: vec![None; points],
                 net_tx: vec![None; points],
                 disks: disk_rows.map(|rows| disk_series(rows, points)),
+                cpu_max: scout.map(|_| vec![None; points]),
+                mem_max: scout.map(|_| vec![None; points]),
             };
             for b in rows {
                 let Some(i) = usize::try_from(b.index).ok().filter(|&i| i < points) else {
@@ -334,6 +350,12 @@ async fn series(
                 series.load1[i] = b.load1.map(|l| (l * 100.0).round() / 100.0);
                 series.net_rx[i] = Some(b.net_rx.round());
                 series.net_tx[i] = Some(b.net_tx.round());
+                if let Some(max) = &mut series.cpu_max {
+                    max[i] = Some(round1(b.cpu_max));
+                }
+                if let Some(max) = &mut series.mem_max {
+                    max[i] = b.mem_max.map(round1);
+                }
             }
             (id, series)
         })
@@ -346,6 +368,7 @@ async fn series(
         t: (0..points as i64)
             .map(|k| (from + k * step) / 1000)
             .collect(),
+        source: source.as_str(),
         scouts,
     }))
 }

@@ -75,6 +75,8 @@ export interface ApiSeries {
   step_ms: number;
   /** Beginn der Zeitfenster in Sekunden (uPlot-Format) */
   t: number[];
+  /** Woraus das Basecamp gelesen hat: Rohwerte oder Rollups je Minute, zehn Minuten, Stunde */
+  source?: "raw" | "1m" | "10m" | "1h";
   scouts: Record<string, ApiScoutSeries>;
 }
 
@@ -87,6 +89,9 @@ export interface ApiScoutSeries {
   net_tx: Values;
   /** Belegung in Prozent je Mount, nur bei Abfrage eines einzelnen Scouts */
   disks?: Record<string, Values>;
+  /** Höchstwerte je Zeitfenster, nur bei Abfrage eines einzelnen Scouts */
+  cpu_max?: Values;
+  mem_max?: Values;
 }
 
 export class ApiError extends Error {
@@ -253,6 +258,7 @@ export function toDetail(s: ApiScout, series: ApiSeries): ScoutDetail {
     series: {
       t: series.t,
       cpu: values?.cpu ?? empty,
+      cpuMax: values?.cpu_max ?? null,
       mem: values?.mem ?? empty,
       swap: values?.swap ?? empty,
       load1: values?.load1 ?? empty,
