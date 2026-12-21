@@ -10,7 +10,12 @@ listen = "0.0.0.0:8080"
 data_dir = "/data"
 
 poll_interval_secs = 10
-retention_days = 30
+
+# Aufbewahrung in Tagen: Rohwerte, Minuten- und Stunden-Rollups
+# (Erläuterung in packaging/basecamp.toml).
+retention_days = 7
+retention_minute_days = 30
+retention_hour_days = 730
 
 # Im Image enthaltene Scout-Binaries für alle unterstützten Architekturen.
 scout_dir = "/usr/share/fybasecamp/scout"

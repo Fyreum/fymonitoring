@@ -128,7 +128,7 @@ Regeln: Linien 1.5 px; Flächen als Verlauf von 28 % → 0 % der Serienfarbe; nu
 Hover: Secondary/Ghost → `surface-hover`, Primary → 90 % Deckkraft. Pressed: Scale 0.98. Fokus: 2 px Ring `accent` mit 2 px Abstand.
 
 ### Segment-Control (Zeitraum, Theme)
-Container `surface-raised`, Radius Pill, Innenabstand 3 px. Aktives Segment `primary`/`on-primary`, inaktiv `fg-secondary`.
+Container `surface-raised`, Radius Pill, Innenabstand 3 px. Aktives Segment `primary`/`on-primary`, inaktiv `fg-secondary`. Auf dem Handy abgekürzte Beschriftungen (Zeitraum: 15m, 1h, 6h, 24h, 7T, 30T, 90T, 1J), damit alle Segmente in eine Zeile passen; der volle Name steht im `aria-label`.
 
 ### KPI-Kachel
 Karte mit Eyebrow + Icon oben, großer Zahl, Zusatzzeile (Delta oder Kontext) und Sparkline in der Metrikfarbe. Keine Achsen, kein Cursor.
@@ -142,7 +142,7 @@ Titel + Untertitel links, Aktionen rechts; darunter Chart; Legende als Mono-Zeil
 - **Nutzungsbalken:** Höhe 6 px, Track `surface-raised`, Füllung je Schwellenwert neutral (`fg-secondary`) → `warning` → `danger`, Wert rechts in Mono.
 
 ### Scout-Detailseite
-Zurück-Link („Übersicht“) über dem Kopf; Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt.
+Zurück-Link („Übersicht“) über dem Kopf; Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt. Spitzen je Zeitfenster (CPU, ab 24 Stunden) als dünne Linie in der Metrikfarbe mit 40 % Deckkraft.
 
 ### Anmeldung
 Eigene Seite ohne Navigation: Logo und Farbschema oben, darunter eine Karte (max. 400 px, Innenabstand 24 px) mit Titel (20 px / 600), kurzem Text, Feldern und vollbreitem Primary-Button. Fehler als Fehler-Hinweis über dem Button, Hinweise zur CLI klein in `fg-muted`. Desktop vertikal zentriert, mobil oben.

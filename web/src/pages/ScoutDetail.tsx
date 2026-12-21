@@ -130,6 +130,11 @@ const LOAD: ValueFormat = {
   },
 };
 
+const CPU_SERIES: SeriesSpec = { label: "CPU", colorVar: "--chart-cpu", fill: true };
+const CPU_MAX_SERIES: SeriesSpec = { label: "Spitze", colorVar: "--chart-cpu", faint: true };
+/** Ab diesem Zeitraum zeigt der CPU-Chart die Spitzen je Fenster als blasse Linie. */
+const SHOW_MAX_FROM_S = 86_400;
+
 const RAM_SERIES: SeriesSpec = { label: "RAM", colorVar: "--chart-memory", fill: true };
 const SWAP_SERIES: SeriesSpec = { label: "Swap", colorVar: "--chart-4", dash: [4, 4] };
 
@@ -169,8 +174,11 @@ function DetailView({
     const hasSwap =
       (latest?.swapTotalBytes ?? 0) > 0 || series.swap.some((v) => v != null && v > 0);
     const mounts = Object.keys(series.disks);
+    const showMax = series.cpuMax != null && RANGES[range].seconds >= SHOW_MAX_FROM_S;
     return {
       cpu: [t, series.cpu] as uPlot.AlignedData,
+      cpuChart: (showMax ? [t, series.cpu, series.cpuMax] : [t, series.cpu]) as uPlot.AlignedData,
+      cpuSeries: showMax ? [CPU_SERIES, CPU_MAX_SERIES] : [CPU_SERIES],
       memory: (hasSwap ? [t, series.mem, series.swap] : [t, series.mem]) as uPlot.AlignedData,
       memorySeries: hasSwap ? [RAM_SERIES, SWAP_SERIES] : [RAM_SERIES],
       // Load im Verhältnis zur Kernzahl: dauerhaft darüber heißt, Prozesse warten auf CPU-Zeit.
@@ -187,7 +195,7 @@ function DetailView({
         fill: false,
       })) satisfies SeriesSpec[],
     };
-  }, [series, latest, scout.cores]);
+  }, [series, latest, scout.cores, range]);
 
   const rangeLabel = RANGES[range].label;
   const memPct = lastValue(series.mem);
@@ -291,9 +299,9 @@ function DetailView({
       <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-2">
         <TimeSeriesCard
           title="CPU-Auslastung"
-          subtitle={rangeLabel}
-          series={[{ label: "CPU", colorVar: "--chart-cpu" }]}
-          data={charts.cpu}
+          subtitle={charts.cpuSeries.length > 1 ? `Mittel und Spitzen, ${rangeLabel}` : rangeLabel}
+          series={charts.cpuSeries}
+          data={charts.cpuChart}
         />
         <TimeSeriesCard
           title="Arbeitsspeicher"

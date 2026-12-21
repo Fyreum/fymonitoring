@@ -74,6 +74,8 @@ export interface ScoutDetail {
   series: {
     t: number[];
     cpu: Values;
+    /** Höchste CPU-Auslastung je Zeitfenster; null, wenn das Basecamp sie nicht liefert */
+    cpuMax: Values | null;
     mem: Values;
     swap: Values;
     load1: Values;

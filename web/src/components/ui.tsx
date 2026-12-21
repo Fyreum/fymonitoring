@@ -123,7 +123,9 @@ export function UsageBar({
 export interface SegmentOption<T extends string> {
   value: T;
   label: ReactNode;
-  /** Zugänglicher Name, falls `label` nur ein Icon ist */
+  /** Kürzere Beschriftung unterhalb der Tablet-Breite, z. B. „7T“ statt „7 Tage“ */
+  compactLabel?: ReactNode;
+  /** Zugänglicher Name, falls `label` nur ein Icon ist oder abgekürzt wird */
   ariaLabel?: string;
 }
 
@@ -159,7 +161,14 @@ export function Segmented<T extends string>({
               active ? "bg-primary text-on-primary" : "text-fg-secondary hover:text-fg"
             }`}
           >
-            {o.label}
+            {o.compactLabel == null ? (
+              o.label
+            ) : (
+              <>
+                <span className="sm:hidden">{o.compactLabel}</span>
+                <span className="hidden sm:inline">{o.label}</span>
+              </>
+            )}
           </button>
         );
       })}

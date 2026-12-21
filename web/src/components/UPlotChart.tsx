@@ -2,8 +2,10 @@ import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 
 import {
+  formatDate,
   formatDateTime,
   formatDay,
+  formatMonth,
   formatNumber,
   formatPct,
   formatRate,
@@ -124,6 +126,8 @@ export interface SeriesSpec {
   dash?: number[];
   /** Verlaufsfläche unter der Linie; Default: nur bei genau einer Serie */
   fill?: boolean;
+  /** Blasse, dünne Linie, z. B. Höchstwerte hinter dem Mittelwert */
+  faint?: boolean;
 }
 
 /** Wertebereich und Beschriftung der y-Achse */
@@ -159,11 +163,27 @@ export const NUMBER: ValueFormat = {
   axisSize: 40,
 };
 
-/** Zeitachse: bis anderthalb Tage Uhrzeiten, darüber Kalendertage. */
+const DAY_S = 86_400;
+
+/** Zeitachse: bis anderthalb Tage Uhrzeiten, bis gut ein halbes Jahr Kalendertage, darüber Monate. */
 function timeAxisValues(u: uPlot, splits: number[]): string[] {
   const { min, max } = u.scales.x;
-  const long = min != null && max != null && max - min > 36 * 3600;
-  return splits.map((s) => (long ? formatDay(s * 1000) : formatTime(s * 1000)));
+  const span = min != null && max != null ? max - min : 0;
+  const format = span > 200 * DAY_S ? formatMonth : span > 1.5 * DAY_S ? formatDay : formatTime;
+  return splits.map((s) => format(s * 1000));
+}
+
+/**
+ * Zeitpunkt in der Legende: bei Tagesfenstern (z. B. Jahresansicht) nur das Datum, über
+ * anderthalb Tage Datum und Uhrzeit, sonst Uhrzeit mit Sekunden.
+ */
+function legendTime(u: uPlot, t: number): string {
+  const ts = u.data[0];
+  const step = ts.length > 1 ? ts[1] - ts[0] : 0;
+  if (step >= DAY_S) return formatDate(t * 1000);
+  const { min, max } = u.scales.x;
+  const long = min != null && max != null && max - min > 1.5 * DAY_S;
+  return long ? formatDateTime(t * 1000) : formatTime(t * 1000, true);
 }
 
 /** Zeitreihen-Chart mit Live-Legende; ohne Cursor zeigt die Legende die letzten Werte. */
@@ -211,18 +231,15 @@ export function timeSeriesOptions(
           label: "Zeit",
           value: (u, v, _s, idx) => {
             const t = idx == null ? latest(u, 0) : v;
-            if (t == null) return "–";
-            const { min, max } = u.scales.x;
-            const long = min != null && max != null && max - min > 36 * 3600;
-            return long ? formatDateTime(t * 1000) : formatTime(t * 1000, true);
+            return t == null ? "–" : legendTime(u, t);
           },
         },
         ...series.map<uPlot.Series>((s) => {
           const color = cssVar(s.colorVar);
           return {
             label: s.label,
-            stroke: color,
-            width: 1.5,
+            stroke: s.faint ? withAlpha(color, 0.4) : color,
+            width: s.faint ? 1 : 1.5,
             dash: s.dash,
             fill: (s.fill ?? single) ? gradientFill(color) : undefined,
             points: { show: false },

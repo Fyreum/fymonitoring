@@ -11,8 +11,16 @@ data_dir = "/var/lib/fybasecamp"
 # Wie oft jeder Scout abgefragt wird (Sekunden).
 poll_interval_secs = 10
 
-# Wie lange Messwerte aufbewahrt werden (Tage).
-retention_days = 30
+# Aufbewahrung in Tagen je Auflösung. Rohwerte (ein Wert je Messintervall)
+# braucht die Web-UI nur für Zeiträume bis etwa 6 Stunden; längere Zeiträume
+# kommen aus Rollups (Mittel-, Minimal- und Höchstwerte je Minute bzw. Stunde).
+# Rollups werden mindestens so lange aufbewahrt wie die feinere Auflösung.
+# Größenordnung je Scout und Tag (zwei Dateisysteme): Rohwerte ≈ 1,7 MB,
+# Minuten und zehn Minuten ≈ 0,3 MB, Stunden ≈ 4 KB. Mit den Defaults also
+# ≈ 12 + 9 + 3 MB je Scout.
+retention_days = 7
+retention_minute_days = 30
+retention_hour_days = 730
 
 # Scout-Binaries, die der Scout-Installer vom Basecamp lädt, abgelegt als
 # <scout_dir>/<target>/fyscout, z. B. x86_64-unknown-linux-musl/fyscout.

@@ -5,6 +5,9 @@ mod config;
 mod install;
 mod log;
 mod poller;
+mod rollup;
+#[cfg(test)]
+mod rollup_bench;
 mod store;
 mod users;
 mod web;
@@ -21,6 +24,7 @@ use crate::api::ApiState;
 use crate::auth::Auth;
 use crate::config::Config;
 use crate::poller::Pollers;
+use crate::rollup::Retention;
 use crate::store::Db;
 
 /// Build-Nummer dieses Binaries, gesetzt über `FY_BUILD` beim Kompilieren.
@@ -230,6 +234,7 @@ fn serve(config_path: &Path) -> Result<(), String> {
             poll_interval_secs: config.poll_interval_secs,
             scout_dir: config.scout_dir(),
             auth,
+            retention: config.retention(),
         });
         let app = api::router(state.clone())
             .merge(install::router(config.scout_dir()))
@@ -255,7 +260,8 @@ fn serve(config_path: &Path) -> Result<(), String> {
             ));
         }
 
-        tokio::spawn(cleanup_loop(db, config.retention_ms()));
+        tokio::spawn(rollup::run(db.clone(), config.retention()));
+        tokio::spawn(cleanup_loop(db, config.retention()));
         axum::serve(
             listener,
             app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -268,16 +274,21 @@ fn serve(config_path: &Path) -> Result<(), String> {
     })
 }
 
-async fn cleanup_loop(db: Db, retention_ms: i64) {
+async fn cleanup_loop(db: Db, retention: Retention) {
     let mut ticker = tokio::time::interval(CLEANUP_INTERVAL);
     loop {
         ticker.tick().await;
         let now = now_ms();
-        let cutoff = now - retention_ms;
+        let cutoff = now - retention.raw_ms;
         match db.write(move |s| s.cleanup(cutoff)).await {
             Ok(0) => {}
             Ok(n) => log::info(format_args!("{n} alte Messwerte gelöscht")),
             Err(e) => log::error(format_args!("Aufräumen fehlgeschlagen: {e}")),
+        }
+        match db.write(move |s| rollup::cleanup(s, now, &retention)).await {
+            Ok(0) => {}
+            Ok(n) => log::info(format_args!("{n} alte Rollups gelöscht")),
+            Err(e) => log::error(format_args!("Aufräumen der Rollups fehlgeschlagen: {e}")),
         }
         if let Err(e) = db.write(move |s| s.cleanup_sessions(now)).await {
             log::error(format_args!(

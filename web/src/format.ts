@@ -49,6 +49,7 @@ const dateTimeFormat = new Intl.DateTimeFormat(LOCALE, {
 });
 const dayFormat = new Intl.DateTimeFormat(LOCALE, { day: "2-digit", month: "2-digit" });
 const fullDateFormat = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium" });
+const monthFormat = new Intl.DateTimeFormat(LOCALE, { month: "short", year: "2-digit" });
 
 /** „21.12., 14:30“ */
 export function formatDateTime(ms: number): string {
@@ -63,6 +64,11 @@ export function formatDay(ms: number): string {
 /** „21.12.2026“ */
 export function formatDate(ms: number): string {
   return fullDateFormat.format(ms);
+}
+
+/** „Dez. 26“ */
+export function formatMonth(ms: number): string {
+  return monthFormat.format(ms);
 }
 
 export function formatNumber(value: number | null, maximumFractionDigits = 1): string {
