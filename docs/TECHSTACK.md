@@ -131,17 +131,18 @@ PATCH  /api/v1/scouts/{id}           {"address"?, "name"?, "tags"?, "fingerprint
 DELETE /api/v1/scouts/{id}           → Scout samt Messwerten löschen
 POST   /api/v1/scouts/{id}/poll      → sofort abfragen statt die Wartezeit nach Fehlern abzuwarten (202)
 GET    /api/v1/series?from&to&step&scout
-       → {"t": [s…], "scouts": {"<id>": {"cpu", "mem", "load1", "net_rx", "net_tx"}}}
+       → {"t": [s…], "scouts": {"<id>": {"cpu", "mem", "swap", "load1", "net_rx", "net_tx", "disks"?}}}
 ```
-Zeiten in Unix-Millisekunden (`t` in Sekunden, wie uPlot es erwartet). Ohne `step` wählt der Server ~600 Punkte. Fehler kommen als `{"error": "…"}`.
+Zeiten in Unix-Millisekunden (`t` in Sekunden, wie uPlot es erwartet). Ohne `step` wählt der Server ~600 Punkte. `disks` (Belegung je Mountpoint in %) kommt nur mit, wenn `scout` gesetzt ist — die Übersicht braucht sie nicht. Fehler kommen als `{"error": "…"}`.
 
 ## Web-UI
 
 - React + TypeScript + Vite als SPA (kein SSR nötig — sie liegt hinter einem Login und wird vom Basecamp ausgeliefert).
 - Tailwind CSS v4; alle Farben als CSS-Variablen mit Hell- und Dunkel-Wert (siehe `DESIGN.md`, Quelle `web/src/styles.css`). Theme: Auto/Hell/Dunkel.
 - **uPlot** für Zeitreihen (~50 KB, flüssig bei 100 000+ Punkten); Sparklines ebenfalls uPlot, Gauges/Balken als eigenes SVG/CSS statt großer Chart-Bibliothek.
-- Daten kommen über `web/src/data/api.ts` aus der REST-API und werden im Abfragetakt des Basecamps nachgeladen (`useFleet`, pausiert in Hintergrund-Tabs). Die Fensterbreite der Zeitreihe ist mindestens 1,5 Messintervalle, damit keine Lücken entstehen. Ist kein Basecamp erreichbar (z. B. `npm run dev` ohne Backend) oder steht `?demo` in der URL, zeigt die UI Demo-Daten.
-- Mit Detailseiten und Dialogen kommen dazu: TanStack Query (Caching), TanStack Router (Filterzustand in der URL → teilbare Ansichten), TanStack Table (Sortieren/Filtern), Radix Primitives für Dialoge/Dropdowns.
+- Daten kommen über `web/src/data/api.ts` aus der REST-API und werden im Abfragetakt des Basecamps nachgeladen (`usePolling` → `useFleet`/`useScoutDetail`, pausiert in Hintergrund-Tabs). Die Fensterbreite der Zeitreihe ist mindestens 1,5 Messintervalle, damit keine Lücken entstehen. Ist kein Basecamp erreichbar (z. B. `npm run dev` ohne Backend) oder steht `?demo` in der URL, zeigt die UI Demo-Daten.
+- Routing: eigener Mini-Router (`web/src/router.tsx`, History-API, ~80 Zeilen) für `/` und `/scouts/{id}`; das Basecamp liefert für unbekannte Pfade `index.html` aus. Zeiträume: 15 Min, 1 Std, 6 Std, 24 Std, 7 Tage — die Auswahl gilt seitenübergreifend.
+- Dialoge mit dem nativen `<dialog>` (Fokusfalle, Escape, Top-Layer gratis). Erst wenn Filterzustand in der URL, Caching über Seiten hinweg oder sortierbare Großtabellen nötig werden, lohnen TanStack Router/Query/Table.
 - Schriften selbst gehostet (`@fontsource-variable/inter`, `…/jetbrains-mono`), da das Basecamp evtl. ohne Internet läuft.
 - PWA-Manifest, damit sich das Basecamp auf dem Handy installieren lässt.
 
@@ -203,6 +204,6 @@ rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rus
 - [x] Web-UI an die echte API angebunden (Demo-Daten als Fallback)
 - [ ] Basecamp: Login, Systemd-Unit/Docker-Image, Rollups für lange Zeiträume
 - [x] Web-UI: „Scout hinzufügen“-Dialog mit Install-Einzeiler und Verbindungsprüfung
-- [ ] Web-UI: Scout-Detailseite (Load, Netz, Disks), Bearbeiten/Löschen in der Liste
+- [x] Web-UI: Scout-Detailseite (CPU, RAM/Swap, Load, Netz, Disks im Verlauf), Bearbeiten und Entfernen
 - [ ] CI: musl-Builds, Signieren, Releases mit Build-Nummern
 - [ ] Update-Mechanismus inkl. Rollback

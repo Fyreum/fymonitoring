@@ -1,10 +1,18 @@
 // Deterministische Demo-Daten für die Web-UI ohne Basecamp (`npm run dev` ohne Backend, `?demo`).
 
-import type { DiskInfo, Scope, Scout } from "./model";
+import {
+  diskPct,
+  lastValue,
+  type DiskInfo,
+  type Scope,
+  type Scout,
+  type ScoutDetail,
+} from "./model";
 
 export const LATEST_SCOUT_BUILD = 57;
-export const SAMPLE_INTERVAL_S = 20;
-export const HISTORY_S = 6 * 3600;
+const SAMPLE_INTERVAL_S = 20;
+/** Wie die API: höchstens so viele Punkte je Zeitraum */
+const MAX_POINTS = 600;
 
 const GB = 1000 ** 3;
 
@@ -151,10 +159,20 @@ const DEFS: ScoutDef[] = [
   },
 ];
 
-function generate(nowS: number): Scout[] {
-  const n = HISTORY_S / SAMPLE_INTERVAL_S + 1;
-  const end = Math.floor(nowS / SAMPLE_INTERVAL_S) * SAMPLE_INTERVAL_S;
-  const t = Array.from({ length: n }, (_, i) => end - (n - 1 - i) * SAMPLE_INTERVAL_S);
+/** Zeitachse wie von der API: gleich breite Fenster, am Fensterraster ausgerichtet. */
+function timeAxis(nowS: number, rangeS: number): number[] {
+  const step =
+    Math.ceil(Math.max(SAMPLE_INTERVAL_S, rangeS / MAX_POINTS) / SAMPLE_INTERVAL_S) *
+    SAMPLE_INTERVAL_S;
+  const n = Math.floor(rangeS / step) + 1;
+  const end = Math.floor(nowS / step) * step;
+  return Array.from({ length: n }, (_, i) => end - (n - 1 - i) * step);
+}
+
+function generate(nowS: number, rangeS: number): Scout[] {
+  const t = timeAxis(nowS, rangeS);
+  const n = t.length;
+  const end = t[n - 1];
 
   return DEFS.map((def, index) => {
     const rand = mulberry32(index * 7919 + 17);
@@ -198,6 +216,81 @@ function generate(nowS: number): Scout[] {
   });
 }
 
-export function demoScouts(nowMs: number): Scout[] {
-  return generate(nowMs / 1000);
+export function demoScouts(nowMs: number, rangeS: number): Scout[] {
+  return generate(nowMs / 1000, rangeS);
+}
+
+const round = (v: number, digits: number) => Math.round(v * 10 ** digits) / 10 ** digits;
+
+/** Detaildaten eines Demo-Scouts; Load, Netz, Swap und Disk-Verlauf aus der CPU abgeleitet. */
+export function demoDetail(nowMs: number, rangeS: number, id: string): ScoutDetail | null {
+  const scouts = generate(nowMs / 1000, rangeS);
+  const index = scouts.findIndex((s) => s.id === id);
+  if (index < 0) return null;
+  const scout = scouts[index];
+  const def = DEFS[index];
+  const rand = mulberry32(index * 104_729 + 7);
+  const { t, cpu, mem } = scout.series;
+  const n = t.length;
+  const online = (i: number) => cpu[i] != null;
+
+  const load1 = cpu.map((c) =>
+    c == null ? null : round((c / 100) * def.cores * 0.85 + rand() * 0.3, 2),
+  );
+  const netRx = cpu.map((c) =>
+    c == null ? null : Math.round((c + 2) * 9_000 * (0.8 + rand() * 0.4)),
+  );
+  const netTx = netRx.map((rx) => (rx == null ? null : Math.round(rx * (0.25 + rand() * 0.1))));
+  const swapBase = (index * 3) % 9;
+  const swap = cpu.map((c) => (c == null ? null : round(swapBase + rand() * 0.6, 1)));
+  // Disks wachsen um ~0,4 Prozentpunkte pro Tag auf den heutigen Stand zu.
+  const growth = (rangeS / 86_400) * 0.4;
+  const disks = Object.fromEntries(
+    scout.disks.map((d) => {
+      const now = diskPct(d);
+      const values = t.map((_, i) =>
+        online(i) ? round(Math.max(0, now - (growth * (n - 1 - i)) / Math.max(1, n - 1)), 1) : null,
+      );
+      return [d.mount, values];
+    }),
+  );
+
+  const cpuNow = lastValue(cpu);
+  const memNow = lastValue(mem) ?? 0;
+  const memTotal = scout.memTotalBytes;
+  const swapTotal = 4 * GB;
+  return {
+    scout,
+    displayName: def.name,
+    fingerprint: `sha256:${Array.from({ length: 32 }, () =>
+      Math.floor(rand() * 256)
+        .toString(16)
+        .padStart(2, "0"),
+    ).join("")}`,
+    updatesEnabled: scout.scope === "update",
+    sampleIntervalS: 10,
+    addedMs: nowMs - (30 + index * 11) * 86_400_000,
+    lastSampleMs: scout.lastSeenMs,
+    latest:
+      cpuNow == null
+        ? null
+        : {
+            cpuPct: cpuNow,
+            memTotalBytes: memTotal,
+            memUsedBytes: Math.round((memNow / 100) * memTotal),
+            memAvailableBytes: Math.round((1 - memNow / 100) * memTotal),
+            swapTotalBytes: swapTotal,
+            swapUsedBytes: Math.round(((lastValue(swap) ?? 0) / 100) * swapTotal),
+            load1: lastValue(load1),
+            netRxBytesPerSec: lastValue(netRx) ?? 0,
+            netTxBytesPerSec: lastValue(netTx) ?? 0,
+          },
+    fsTypes: Object.fromEntries(
+      scout.disks.map((d) => [
+        d.mount,
+        d.mount === "/mnt/tank" ? "zfs" : d.mount === "/" ? "ext4" : "xfs",
+      ]),
+    ),
+    series: { t, cpu, mem, swap, load1, netRx, netTx, disks },
+  };
 }

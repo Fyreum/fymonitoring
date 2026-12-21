@@ -13,7 +13,7 @@ use fy_protocol::{Build, DEFAULT_SCOUT_PORT, Fingerprint, PROTOCOL_VERSION};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::poller::Pollers;
-use crate::store::{Db, ScoutPatch, ScoutView};
+use crate::store::{Db, DiskBucket, ScoutPatch, ScoutView};
 use crate::{BUILD, log, now_ms};
 
 pub struct ApiState {
@@ -201,7 +201,7 @@ struct SeriesQuery {
     to: Option<i64>,
     /// Breite eines Zeitfensters in ms; Default: so, dass ~600 Punkte entstehen.
     step: Option<i64>,
-    /// Nur ein Scout; Default: alle.
+    /// Nur ein Scout; Default: alle. Mit Scout enthält die Antwort auch die Disks je Mount.
     scout: Option<i64>,
 }
 
@@ -224,9 +224,24 @@ struct SeriesResponse {
 struct ScoutSeries {
     cpu: Vec<Option<f64>>,
     mem: Vec<Option<f64>>,
+    swap: Vec<Option<f64>>,
     load1: Vec<Option<f64>>,
     net_rx: Vec<Option<f64>>,
     net_tx: Vec<Option<f64>>,
+    /// Belegung in Prozent je Mount; nur bei Abfrage eines einzelnen Scouts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disks: Option<BTreeMap<String, Vec<Option<f64>>>>,
+}
+
+fn disk_series(rows: Vec<DiskBucket>, points: usize) -> BTreeMap<String, Vec<Option<f64>>> {
+    let mut out: BTreeMap<String, Vec<Option<f64>>> = BTreeMap::new();
+    for row in rows {
+        let Some(i) = usize::try_from(row.index).ok().filter(|&i| i < points) else {
+            continue;
+        };
+        out.entry(row.mount).or_insert_with(|| vec![None; points])[i] = row.used_pct.map(round1);
+    }
+    out
 }
 
 /// Aufrunden für positive Werte (`i64::div_ceil` ist noch nicht stabil).
@@ -267,20 +282,28 @@ async fn series(
                 None => s.scout_ids()?,
             };
             ids.into_iter()
-                .map(|id| Ok((id, s.series(id, from, to, step)?)))
+                .map(|id| {
+                    let disks = match scout {
+                        Some(_) => Some(s.disk_series(id, from, to, step)?),
+                        None => None,
+                    };
+                    Ok((id, s.series(id, from, to, step)?, disks))
+                })
                 .collect::<crate::store::Result<Vec<_>>>()
         })
         .await?;
 
     let scouts = buckets
         .into_iter()
-        .map(|(id, rows)| {
+        .map(|(id, rows, disk_rows)| {
             let mut series = ScoutSeries {
                 cpu: vec![None; points],
                 mem: vec![None; points],
+                swap: vec![None; points],
                 load1: vec![None; points],
                 net_rx: vec![None; points],
                 net_tx: vec![None; points],
+                disks: disk_rows.map(|rows| disk_series(rows, points)),
             };
             for b in rows {
                 let Some(i) = usize::try_from(b.index).ok().filter(|&i| i < points) else {
@@ -288,6 +311,7 @@ async fn series(
                 };
                 series.cpu[i] = Some(round1(b.cpu));
                 series.mem[i] = b.mem.map(round1);
+                series.swap[i] = b.swap.map(round1);
                 series.load1[i] = b.load1.map(|l| (l * 100.0).round() / 100.0);
                 series.net_rx[i] = Some(b.net_rx.round());
                 series.net_tx[i] = Some(b.net_tx.round());

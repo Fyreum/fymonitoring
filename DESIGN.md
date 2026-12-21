@@ -141,6 +141,9 @@ Titel + Untertitel links, Aktionen rechts; darunter Chart; Legende als Mono-Zeil
 - Mobil: jede Zeile wird zur Karte (`surface-raised`, Radius `tile`).
 - **Nutzungsbalken:** Höhe 6 px, Track `surface-raised`, Füllung je Schwellenwert neutral (`fg-secondary`) → `warning` → `danger`, Wert rechts in Mono.
 
+### Scout-Detailseite
+Zurück-Link („Übersicht“) über dem Kopf; Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt.
+
 ### Filter-Leiste
 Suchfeld (`surface-sunken`, Radius Pill, Höhe 36, Lupe links) + Filter-Chips (Outline-Pill; aktiv `surface-raised` + `fg`, Zähler in Mono).
 

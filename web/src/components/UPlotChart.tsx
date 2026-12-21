@@ -1,7 +1,14 @@
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 
-import { formatPct, formatTime } from "../format";
+import {
+  formatDateTime,
+  formatDay,
+  formatNumber,
+  formatPct,
+  formatRate,
+  formatTime,
+} from "../format";
 import { cssVar, useTheme } from "../theme";
 
 export type CssVar = `--${string}`;
@@ -87,7 +94,7 @@ function gradientFill(color: string): uPlot.Series.Fill {
   };
 }
 
-/** Sparkline ohne Achsen und Cursor für KPI-Kacheln. */
+/** Sparkline ohne Achsen und Cursor für KPI-Kacheln; ohne `yRange` ab 0 automatisch skaliert. */
 export function sparklineOptions(colorVar: CssVar, yRange?: [number, number]): MakeOptions {
   return ({ width, height }) => {
     const color = cssVar(colorVar);
@@ -99,7 +106,7 @@ export function sparklineOptions(colorVar: CssVar, yRange?: [number, number]): M
       cursor: { show: false },
       scales: {
         x: { time: false },
-        y: yRange ? { range: yRange } : { auto: true },
+        y: { range: yRange ?? fromZero },
       },
       axes: [{ show: false }, { show: false }],
       series: [
@@ -113,10 +120,57 @@ export function sparklineOptions(colorVar: CssVar, yRange?: [number, number]): M
 export interface SeriesSpec {
   label: string;
   colorVar: CssVar;
+  /** Gestrichelte Linie, z. B. für Referenzwerte */
+  dash?: number[];
+  /** Verlaufsfläche unter der Linie; Default: nur bei genau einer Serie */
+  fill?: boolean;
 }
 
-/** Zeitreihen-Chart für Prozentwerte (0–100) mit Live-Legende. */
-export function percentTimeSeriesOptions(series: SeriesSpec[]): MakeOptions {
+/** Wertebereich und Beschriftung der y-Achse */
+export interface ValueFormat {
+  axis: (value: number) => string;
+  legend: (value: number | null) => string;
+  range: uPlot.Scale.Range;
+  /** Breite der y-Achse in px */
+  axisSize: number;
+}
+
+/** Ab 0, oben 10 % Luft; ohne Daten 0–1, damit uPlot nicht mit NaN rechnet. */
+const fromZero: uPlot.Scale.Range = (_u, _min, max) => [0, max != null && max > 0 ? max * 1.1 : 1];
+
+export const PERCENT: ValueFormat = {
+  axis: (v) => `${v} %`,
+  legend: (v) => formatPct(v, true),
+  range: [0, 100],
+  axisSize: 48,
+};
+
+export const RATE: ValueFormat = {
+  axis: (v) => formatRate(v),
+  legend: formatRate,
+  range: fromZero,
+  axisSize: 72,
+};
+
+export const NUMBER: ValueFormat = {
+  axis: (v) => formatNumber(v, 2),
+  legend: (v) => formatNumber(v, 2),
+  range: fromZero,
+  axisSize: 40,
+};
+
+/** Zeitachse: bis anderthalb Tage Uhrzeiten, darüber Kalendertage. */
+function timeAxisValues(u: uPlot, splits: number[]): string[] {
+  const { min, max } = u.scales.x;
+  const long = min != null && max != null && max - min > 36 * 3600;
+  return splits.map((s) => (long ? formatDay(s * 1000) : formatTime(s * 1000)));
+}
+
+/** Zeitreihen-Chart mit Live-Legende; ohne Cursor zeigt die Legende die letzten Werte. */
+export function timeSeriesOptions(
+  series: SeriesSpec[],
+  format: ValueFormat = PERCENT,
+): MakeOptions {
   return ({ width, height }) => {
     const axisColor = cssVar("--fg-muted");
     const gridColor = cssVar("--border");
@@ -129,7 +183,7 @@ export function percentTimeSeriesOptions(series: SeriesSpec[]): MakeOptions {
       padding: [12, 8, 0, 0],
       cursor: { drag: { x: true, y: false }, points: { size: 7, width: 2 } },
       legend: { show: true, live: true },
-      scales: { x: { time: true }, y: { range: [0, 100] } },
+      scales: { x: { time: true }, y: { range: format.range } },
       axes: [
         {
           stroke: axisColor,
@@ -139,17 +193,17 @@ export function percentTimeSeriesOptions(series: SeriesSpec[]): MakeOptions {
           space: 72,
           grid: { show: false },
           ticks: { show: false },
-          values: (_u, splits) => splits.map((s) => formatTime(s * 1000)),
+          values: timeAxisValues,
         },
         {
           stroke: axisColor,
           font,
-          size: 48,
+          size: format.axisSize,
           gap: 6,
           space: 36,
           grid: { stroke: gridColor, width: 1 },
           ticks: { show: false },
-          values: (_u, splits) => splits.map((s) => `${s} %`),
+          values: (_u, splits) => splits.map(format.axis),
         },
       ],
       series: [
@@ -157,7 +211,10 @@ export function percentTimeSeriesOptions(series: SeriesSpec[]): MakeOptions {
           label: "Zeit",
           value: (u, v, _s, idx) => {
             const t = idx == null ? latest(u, 0) : v;
-            return t == null ? "–" : formatTime(t * 1000, true);
+            if (t == null) return "–";
+            const { min, max } = u.scales.x;
+            const long = min != null && max != null && max - min > 36 * 3600;
+            return long ? formatDateTime(t * 1000) : formatTime(t * 1000, true);
           },
         },
         ...series.map<uPlot.Series>((s) => {
@@ -166,13 +223,18 @@ export function percentTimeSeriesOptions(series: SeriesSpec[]): MakeOptions {
             label: s.label,
             stroke: color,
             width: 1.5,
-            fill: single ? gradientFill(color) : undefined,
+            dash: s.dash,
+            fill: (s.fill ?? single) ? gradientFill(color) : undefined,
             points: { show: false },
-            // Ohne Cursor zeigt die Legende den jeweils letzten Wert.
-            value: (u, v, sidx, idx) => formatPct(idx == null ? latest(u, sidx) : v, true),
+            value: (u, v, sidx, idx) => format.legend(idx == null ? latest(u, sidx) : v),
           };
         }),
       ],
     };
   };
+}
+
+/** Prozentwerte (0–100), z. B. CPU und RAM je Scout in der Übersicht. */
+export function percentTimeSeriesOptions(series: SeriesSpec[]): MakeOptions {
+  return timeSeriesOptions(series, PERCENT);
 }

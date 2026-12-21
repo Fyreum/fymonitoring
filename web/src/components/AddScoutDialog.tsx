@@ -1,18 +1,23 @@
 import {
   AlertTriangle,
-  Check,
   CircleCheck,
-  Copy,
   LoaderCircle,
   RotateCw,
   ShieldAlert,
   Trash2,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
-import { api, ApiError, type ApiBasecamp, type ApiScout } from "../data/api";
+import { api, type ApiBasecamp, type ApiScout } from "../data/api";
+import {
+  errorText,
+  fieldErrorFor,
+  normalizeFingerprint,
+  parseTags,
+  type FieldErrors,
+} from "../data/validation";
 import { Dialog, DialogBody, DialogFooter } from "./Dialog";
-import { Button, Switch, TextField } from "./ui";
+import { Button, CommandBlock, Notice, Switch, TextField } from "./ui";
 
 interface Props {
   open: boolean;
@@ -92,8 +97,6 @@ function AddScoutFlow({ demo, onClose, onChanged }: Omit<Props, "open">) {
 // ---------------------------------------------------------------------------------------------
 // Schritt 1 + 2: Installieren und Eintragen
 
-type FieldErrors = Partial<Record<"address" | "fingerprint" | "name" | "tags" | "form", string>>;
-
 function FormStep({
   demo,
   info,
@@ -139,7 +142,7 @@ function FormStep({
         address: address.trim(),
         fingerprint: fp.value,
         name: name.trim() || undefined,
-        tags: tags.split(/[\s,]+/).filter(Boolean),
+        tags: parseTags(tags),
       });
       onAdded(scout, fp.value != null);
     } catch (err) {
@@ -487,78 +490,7 @@ function connectionHint(error: string): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Bausteine und Hilfsfunktionen
-
-const NOTICE_TONE = {
-  info: "bg-surface-raised text-fg-secondary",
-  warning: "bg-warning/12 text-fg",
-  danger: "bg-danger/10 text-danger-fg",
-} as const;
-
-function Notice({
-  tone,
-  icon: Icon,
-  children,
-}: {
-  tone: keyof typeof NOTICE_TONE;
-  icon?: typeof AlertTriangle;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`flex gap-2.5 rounded-xl px-3.5 py-3 text-[13px] ${NOTICE_TONE[tone]}`}>
-      {Icon && <Icon className="mt-px size-4 shrink-0 text-warning-fg" aria-hidden="true" />}
-      <div className="min-w-0">{children}</div>
-    </div>
-  );
-}
-
-function CommandBlock({ command }: { command: string }) {
-  const codeRef = useRef<HTMLElement>(null);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const t = window.setTimeout(() => setCopied(false), 2000);
-    return () => window.clearTimeout(t);
-  }, [copied]);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-    } catch {
-      // Ohne HTTPS gibt es keine Clipboard-API: Text markieren, damit Strg+C reicht.
-      const code = codeRef.current;
-      if (!code) return;
-      window.getSelection()?.selectAllChildren(code);
-      if (document.execCommand("copy")) setCopied(true);
-    }
-  }
-
-  return (
-    <div className="relative rounded-xl border border-border bg-surface-sunken">
-      <code
-        ref={codeRef}
-        className="block py-3 pr-12 pl-3.5 font-mono text-xs leading-relaxed [overflow-wrap:anywhere] text-fg"
-      >
-        {command}
-      </code>
-      <button
-        type="button"
-        onClick={copy}
-        aria-label={copied ? "Kopiert" : "Befehl kopieren"}
-        title={copied ? "Kopiert" : "Kopieren"}
-        className="absolute top-2 right-2 grid size-8 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg"
-      >
-        {copied ? (
-          <Check className="size-4 text-success-fg" aria-hidden="true" />
-        ) : (
-          <Copy className="size-4" aria-hidden="true" />
-        )}
-      </button>
-    </div>
-  );
-}
+// Hilfsfunktionen
 
 /** Wert für die Shell: unverändert, wenn unbedenklich, sonst in einfachen Anführungszeichen. */
 function shellQuote(value: string): string {
@@ -597,33 +529,4 @@ function parseBaseUrl(raw: string): {
   }
   const path = parsed.pathname.replace(/\/+$/, "");
   return { url: `${parsed.origin}${path}`, error: null, warnings };
-}
-
-/** Akzeptiert dieselben Schreibweisen wie das Basecamp (Großbuchstaben, Doppelpunkte, ohne Präfix). */
-function normalizeFingerprint(raw: string): { value?: string; error?: string } {
-  const s = raw.trim();
-  if (!s) return {};
-  const hex = s
-    .replace(/^sha256:/i, "")
-    .replaceAll(":", "")
-    .toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(hex)) {
-    return { error: "Erwartet „sha256:“ gefolgt von 64 Hex-Zeichen." };
-  }
-  return { value: `sha256:${hex}` };
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-/** Ordnet eine Fehlerantwort des Basecamps dem passenden Feld zu. */
-function fieldErrorFor(err: unknown): FieldErrors {
-  const message = errorText(err);
-  if (!(err instanceof ApiError) || (err.status !== 400 && err.status !== 409)) {
-    return { form: message };
-  }
-  if (message.startsWith("Name")) return { name: message };
-  if (message.startsWith("Tag") || message.includes("Tags")) return { tags: message };
-  return { address: message };
 }

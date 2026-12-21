@@ -1,4 +1,12 @@
-import { useId, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { Check, CloudOff, Copy, type LucideIcon } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 
 import { level, type Level, type ScoutStatus } from "../data/model";
 import { formatPct } from "../format";
@@ -189,12 +197,13 @@ export function Chip({
   );
 }
 
-type ButtonVariant = "primary" | "secondary" | "ghost" | "danger-ghost";
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-ghost";
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {
   primary: "bg-primary text-on-primary hover:opacity-90",
   secondary: "bg-surface-raised text-fg hover:bg-surface-hover",
   ghost: "text-fg-secondary hover:bg-surface-hover hover:text-fg",
+  danger: "bg-danger text-white hover:opacity-90",
   "danger-ghost": "text-danger-fg hover:bg-danger/10",
 };
 
@@ -285,5 +294,97 @@ export function TextField({
         </p>
       )}
     </div>
+  );
+}
+
+const NOTICE_TONE = {
+  info: { box: "bg-surface-raised text-fg-secondary", icon: "text-fg-secondary" },
+  warning: { box: "bg-warning/12 text-fg", icon: "text-warning-fg" },
+  danger: { box: "bg-danger/10 text-danger-fg", icon: "text-danger-fg" },
+} as const;
+
+/** Hinweisbox (DESIGN.md 5, Formulare) */
+
+export function Notice({
+  tone,
+  icon: Icon,
+  children,
+}: {
+  tone: keyof typeof NOTICE_TONE;
+  icon?: LucideIcon;
+  children: ReactNode;
+}) {
+  return (
+    <div className={`flex gap-2.5 rounded-xl px-3.5 py-3 text-[13px] ${NOTICE_TONE[tone].box}`}>
+      {Icon && (
+        <Icon className={`mt-px size-4 shrink-0 ${NOTICE_TONE[tone].icon}`} aria-hidden="true" />
+      )}
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+/** Befehl zum Kopieren; ohne HTTPS wird der Text stattdessen markiert. */
+export function CommandBlock({ command }: { command: string }) {
+  const codeRef = useRef<HTMLElement>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const t = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(t);
+  }, [copied]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopied(true);
+    } catch {
+      // Ohne HTTPS gibt es keine Clipboard-API: Text markieren, damit Strg+C reicht.
+      const code = codeRef.current;
+      if (!code) return;
+      window.getSelection()?.selectAllChildren(code);
+      if (document.execCommand("copy")) setCopied(true);
+    }
+  }
+
+  return (
+    <div className="relative rounded-xl border border-border bg-surface-sunken">
+      <code
+        ref={codeRef}
+        className="block py-3 pr-12 pl-3.5 font-mono text-xs leading-relaxed [overflow-wrap:anywhere] text-fg"
+      >
+        {command}
+      </code>
+      <button
+        type="button"
+        onClick={copy}
+        aria-label={copied ? "Kopiert" : "Befehl kopieren"}
+        title={copied ? "Kopiert" : "Kopieren"}
+        className="absolute top-2 right-2 grid size-8 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg"
+      >
+        {copied ? (
+          <Check className="size-4 text-success-fg" aria-hidden="true" />
+        ) : (
+          <Copy className="size-4" aria-hidden="true" />
+        )}
+      </button>
+    </div>
+  );
+}
+
+/** Basecamp antwortet nicht mehr; die Seite zeigt den zuletzt geladenen Stand. */
+export function UnreachableBanner({ error }: { error: string }) {
+  return (
+    <p
+      role="status"
+      className="flex items-start gap-2 rounded-tile bg-danger/10 px-4 py-3 text-sm text-danger-fg"
+    >
+      <CloudOff className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+      <span>
+        Basecamp nicht erreichbar, angezeigt wird der letzte Stand.{" "}
+        <span className="font-mono text-xs">{error}</span>
+      </span>
+    </p>
   );
 }

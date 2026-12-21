@@ -40,6 +40,49 @@ export interface Scout {
   };
 }
 
+export type Values = (number | null)[];
+
+/** Letzter Messwert eines Scouts */
+export interface LatestSample {
+  cpuPct: number;
+  memTotalBytes: number;
+  memUsedBytes: number;
+  memAvailableBytes: number;
+  swapTotalBytes: number;
+  swapUsedBytes: number;
+  load1: number | null;
+  netRxBytesPerSec: number;
+  netTxBytesPerSec: number;
+}
+
+/** Alles, was die Detailseite über einen Scout zeigt */
+export interface ScoutDetail {
+  scout: Scout;
+  /** Im Basecamp vergebener Name; null = Name vom Scout bzw. Hostname */
+  displayName: string | null;
+  /** Gepinnter Fingerprint; null = wird beim nächsten Kontakt übernommen */
+  fingerprint: string | null;
+  /** Ob der Scout selbst Updates zulässt (`allow_updates` in seiner Config) */
+  updatesEnabled: boolean | null;
+  sampleIntervalS: number | null;
+  addedMs: number | null;
+  lastSampleMs: number | null;
+  latest: LatestSample | null;
+  /** Dateisystem je Mount, z. B. ext4 */
+  fsTypes: Record<string, string>;
+  /** Alle Werte in Prozent außer Load (absolut) und Netz (Byte/s) */
+  series: {
+    t: number[];
+    cpu: Values;
+    mem: Values;
+    swap: Values;
+    load1: Values;
+    netRx: Values;
+    netTx: Values;
+    disks: Record<string, Values>;
+  };
+}
+
 /** Schwellenwerte [Warnung, kritisch] in Prozent (siehe DESIGN.md 2.2). */
 export const THRESHOLDS = {
   cpu: [75, 90],
@@ -107,12 +150,4 @@ export function fleetAverage(scouts: Scout[], key: "cpu" | "mem"): (number | nul
     out[i] = count > 0 ? sum / count : null;
   }
   return out;
-}
-
-/** Index, ab dem eine Zeitachse die letzten `rangeS` Sekunden abdeckt. */
-export function rangeStart(t: number[], rangeS: number): number {
-  if (t.length === 0) return 0;
-  const from = t[t.length - 1] - rangeS;
-  const idx = t.findIndex((x) => x >= from);
-  return idx < 0 ? 0 : idx;
 }

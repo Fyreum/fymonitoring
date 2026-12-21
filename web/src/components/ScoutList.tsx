@@ -9,6 +9,7 @@ import {
   type ScoutStatus,
 } from "../data/model";
 import { formatRelative } from "../format";
+import { Link, navigate, paths } from "../router";
 import { Button, Card, Chip, StatusBadge, StatusDot, statusLabel, UsageBar } from "./ui";
 
 export type StatusFilter = "all" | ScoutStatus;
@@ -160,13 +161,23 @@ function ScoutTable({ rows, nowMs, latestBuild }: { rows: ScoutRow[] } & RowCont
             return (
               <tr
                 key={scout.id}
-                className="border-t border-border transition-colors duration-150 hover:bg-surface-hover"
+                // Ganze Zeile klickbar; Tastatur und Screenreader nutzen den Link im Namen.
+                onClick={(e) => {
+                  if ((e.target as Element).closest("a, button")) return;
+                  navigate(paths.scout(scout.id));
+                }}
+                className="cursor-pointer border-t border-border transition-colors duration-150 hover:bg-surface-hover"
               >
                 <td className="py-3 pr-3 pl-5">
                   <div className="flex min-w-0 items-center gap-3">
                     <StatusDot status={status} />
                     <div className="min-w-0">
-                      <div className="truncate font-medium text-fg">{scout.name}</div>
+                      <Link
+                        to={paths.scout(scout.id)}
+                        className="block truncate font-medium text-fg hover:underline"
+                      >
+                        {scout.name}
+                      </Link>
                       <div className="truncate font-mono text-xs text-fg-muted">
                         {scout.hostname}
                       </div>
@@ -218,33 +229,39 @@ function ScoutCard({ scout, status, nowMs, latestBuild }: ScoutRow & RowContext)
   const m = metrics(scout);
   const offline = status === "offline";
   return (
-    <li className="flex flex-col gap-3 rounded-tile bg-surface-raised p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="truncate font-medium">{scout.name}</div>
-          <div className="truncate font-mono text-xs text-fg-muted">{scout.hostname}</div>
-          <ScoutError scout={scout} />
+    <li>
+      <Link
+        to={paths.scout(scout.id)}
+        aria-label={`${scout.name}, ${statusLabel(status)}`}
+        className="flex flex-col gap-3 rounded-tile bg-surface-raised p-4 transition-colors duration-150 active:bg-surface-hover"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="truncate font-medium">{scout.name}</div>
+            <div className="truncate font-mono text-xs text-fg-muted">{scout.hostname}</div>
+            <ScoutError scout={scout} />
+          </div>
+          <StatusBadge status={status} />
         </div>
-        <StatusBadge status={status} />
-      </div>
-      <dl className="grid grid-cols-[3rem_1fr] items-center gap-x-3 gap-y-2 text-xs text-fg-secondary">
-        <dt>CPU</dt>
-        <dd>
-          <UsageBar value={offline ? null : m.cpu} thresholds={THRESHOLDS.cpu} label="CPU" />
-        </dd>
-        <dt>RAM</dt>
-        <dd>
-          <UsageBar value={offline ? null : m.mem} thresholds={THRESHOLDS.mem} label="RAM" />
-        </dd>
-        <dt>Disk</dt>
-        <dd>
-          <UsageBar value={m.disk} thresholds={THRESHOLDS.disk} label="Disk" />
-        </dd>
-      </dl>
-      <div className="flex items-center justify-between gap-3 text-xs text-fg-secondary">
-        <Version scout={scout} latestBuild={latestBuild} />
-        <LastSeen scout={scout} nowMs={nowMs} />
-      </div>
+        <dl className="grid grid-cols-[3rem_1fr] items-center gap-x-3 gap-y-2 text-xs text-fg-secondary">
+          <dt>CPU</dt>
+          <dd>
+            <UsageBar value={offline ? null : m.cpu} thresholds={THRESHOLDS.cpu} label="CPU" />
+          </dd>
+          <dt>RAM</dt>
+          <dd>
+            <UsageBar value={offline ? null : m.mem} thresholds={THRESHOLDS.mem} label="RAM" />
+          </dd>
+          <dt>Disk</dt>
+          <dd>
+            <UsageBar value={m.disk} thresholds={THRESHOLDS.disk} label="Disk" />
+          </dd>
+        </dl>
+        <div className="flex items-center justify-between gap-3 text-xs text-fg-secondary">
+          <Version scout={scout} latestBuild={latestBuild} />
+          <LastSeen scout={scout} nowMs={nowMs} />
+        </div>
+      </Link>
     </li>
   );
 }

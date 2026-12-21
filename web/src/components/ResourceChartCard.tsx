@@ -20,12 +20,10 @@ const MAX_SERIES = SERIES_COLORS.length;
 
 interface Props {
   scouts: Scout[];
-  /** Index, ab dem die Zeitachse angezeigt wird (gewählter Zeitraum) */
-  from: number;
   rangeLabel: string;
 }
 
-export function ResourceChartCard({ scouts, from, rangeLabel }: Props) {
+export function ResourceChartCard({ scouts, rangeLabel }: Props) {
   const [metric, setMetric] = useState<Metric>("cpu");
   const shown = useMemo(() => scouts.slice(0, MAX_SERIES), [scouts]);
 
@@ -43,9 +41,9 @@ export function ResourceChartCard({ scouts, from, rangeLabel }: Props) {
   );
 
   const data = useMemo<uPlot.AlignedData>(() => {
-    const t = shown[0]?.series.t.slice(from) ?? [];
-    return [t, ...shown.map((s) => s.series[metric].slice(from))];
-  }, [shown, from, metric]);
+    const t = shown[0]?.series.t ?? [];
+    return [t, ...shown.map((s) => s.series[metric])];
+  }, [shown, metric]);
 
   return (
     <Card className="flex min-w-0 flex-col gap-4">

@@ -161,9 +161,16 @@ pub struct Bucket {
     pub index: i64,
     pub cpu: f64,
     pub mem: Option<f64>,
+    pub swap: Option<f64>,
     pub load1: Option<f64>,
     pub net_rx: f64,
     pub net_tx: f64,
+}
+
+pub struct DiskBucket {
+    pub index: i64,
+    pub mount: String,
+    pub used_pct: Option<f64>,
 }
 
 pub struct Store {
@@ -486,6 +493,7 @@ impl Store {
             "SELECT (ts_ms - ?2) / ?4 AS bucket,
                     AVG(cpu_pct),
                     AVG(CASE WHEN mem_total > 0 THEN mem_used * 100.0 / mem_total END),
+                    AVG(CASE WHEN swap_total > 0 THEN swap_used * 100.0 / swap_total END),
                     AVG(load1),
                     AVG(net_rx),
                     AVG(net_tx)
@@ -498,9 +506,36 @@ impl Store {
                 index: r.get(0)?,
                 cpu: r.get(1)?,
                 mem: r.get(2)?,
-                load1: r.get(3)?,
-                net_rx: r.get(4)?,
-                net_tx: r.get(5)?,
+                swap: r.get(3)?,
+                load1: r.get(4)?,
+                net_rx: r.get(5)?,
+                net_tx: r.get(6)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Belegung je Mount und Zeitfenster in Prozent, gerechnet wie `df`
+    /// (belegt / (belegt + frei), die root-Reserve zählt nicht als frei).
+    pub fn disk_series(
+        &self,
+        id: i64,
+        from_ms: i64,
+        to_ms: i64,
+        step_ms: i64,
+    ) -> Result<Vec<DiskBucket>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT (ts_ms - ?2) / ?4 AS bucket, mount,
+                    AVG(CASE WHEN used + available > 0 THEN used * 100.0 / (used + available) END)
+             FROM disk_samples
+             WHERE scout_id = ?1 AND ts_ms >= ?2 AND ts_ms < ?3
+             GROUP BY bucket, mount ORDER BY mount, bucket",
+        )?;
+        let rows = stmt.query_map(params![id, from_ms, to_ms, step_ms.max(1)], |r| {
+            Ok(DiskBucket {
+                index: r.get(0)?,
+                mount: r.get(1)?,
+                used_pct: r.get(2)?,
             })
         })?;
         rows.collect()
@@ -770,6 +805,14 @@ mod tests {
         assert_eq!((buckets[0].index, buckets[0].cpu), (0, 15.0));
         assert_eq!((buckets[1].index, buckets[1].cpu), (2, 50.0));
         assert_eq!(buckets[0].mem, Some(25.0));
+        assert_eq!(buckets[0].swap, None, "ohne Swap kein Wert statt 0 %");
+
+        let disks = store.disk_series(id, 10_000, 40_000, 10_000).unwrap();
+        assert_eq!(disks.len(), 2, "ein Mount, zwei belegte Fenster");
+        assert_eq!((disks[0].index, disks[0].mount.as_str()), (0, "/"));
+        // wie df: 40 belegt / (40 belegt + 55 frei)
+        let pct = disks[0].used_pct.unwrap();
+        assert!((pct - 40.0 / 95.0 * 100.0).abs() < 1e-9, "{pct}");
     }
 
     #[test]

@@ -40,3 +40,44 @@ export function formatRelative(ms: number, nowMs: number): string {
   if (h < 48) return `vor ${h} Std.`;
   return `vor ${Math.round(h / 24)} Tagen`;
 }
+
+const dateTimeFormat = new Intl.DateTimeFormat(LOCALE, {
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const dayFormat = new Intl.DateTimeFormat(LOCALE, { day: "2-digit", month: "2-digit" });
+const fullDateFormat = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium" });
+
+/** „21.12., 14:30“ */
+export function formatDateTime(ms: number): string {
+  return dateTimeFormat.format(ms);
+}
+
+/** „21.12.“ */
+export function formatDay(ms: number): string {
+  return dayFormat.format(ms);
+}
+
+/** „21.12.2026“ */
+export function formatDate(ms: number): string {
+  return fullDateFormat.format(ms);
+}
+
+export function formatNumber(value: number | null, maximumFractionDigits = 1): string {
+  if (value == null) return "–";
+  return new Intl.NumberFormat(LOCALE, { maximumFractionDigits }).format(value);
+}
+
+/** Datenrate in Byte/s mit dezimalen Einheiten, z. B. „1,2 MB/s“. */
+export function formatRate(bytesPerSec: number | null): string {
+  return bytesPerSec == null ? "–" : `${formatBytes(bytesPerSec)}/s`;
+}
+
+/** Sekunden als kurze Dauer: „10 s“, „5 Min.“, „2 Std.“ */
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3600) return `${formatNumber(seconds / 60)} Min.`;
+  return `${formatNumber(seconds / 3600)} Std.`;
+}
