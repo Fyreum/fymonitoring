@@ -1,0 +1,14 @@
+# FyMonitoring Basecamp – Konfiguration
+
+# Web-UI und REST-API. Es gibt noch keinen Login: nur lokal binden oder einen
+# Reverse-Proxy mit Authentifizierung (z. B. Caddy mit basicauth) vorschalten.
+listen = "127.0.0.1:8080"
+
+# Datenbank, Zertifikat und Schlüssel des Basecamps.
+data_dir = "/var/lib/fybasecamp"
+
+# Wie oft jeder Scout abgefragt wird (Sekunden).
+poll_interval_secs = 10
+
+# Wie lange Messwerte aufbewahrt werden (Tage).
+retention_days = 30

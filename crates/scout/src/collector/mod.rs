@@ -140,6 +140,12 @@ mod linux {
                 if st.f_blocks == 0 {
                     return None;
                 }
+                // Volle Read-only-Abbilder (WSL-Kernel-Header, ISO, eingebundene Images) können
+                // nicht volllaufen und würden nur dauerhaft als kritisch erscheinen.
+                let read_only = st.f_flag.contains(rustix::fs::StatVfsMountFlags::RDONLY);
+                if read_only && st.f_bfree == 0 {
+                    return None;
+                }
                 let total = st.f_blocks.saturating_mul(st.f_frsize);
                 let free = st.f_bfree.saturating_mul(st.f_frsize);
                 Some(DiskUsage {

@@ -25,9 +25,9 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 
-use crate::identity::{Identity, fingerprint_of};
 use crate::store::Store;
 use crate::{BUILD, TARGET, log, now_ms};
+use fy_tls::{Identity, fingerprint_of};
 
 /// Gleichzeitige Verbindungen; begrenzt den Speicherbedarf.
 const MAX_CONNECTIONS: usize = 16;
@@ -56,10 +56,7 @@ impl AppState {
 type Shared = Arc<AppState>;
 
 pub fn tls_config(identity: &Identity) -> Result<Arc<ServerConfig>, rustls::Error> {
-    // `ring` ist ab rustls 0.23.48 als „ohne Post-Quanten-Kex“ markiert. Bewusst beibehalten:
-    // Es baut ohne cmake/nasm überall (auch musl-Cross-Compile). Wechsel auf aws-lc-rs: siehe TECHSTACK.md.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = fy_tls::crypto_provider();
     let verifier = Arc::new(AnyClientCert {
         provider: provider.clone(),
     });

@@ -1,6 +1,5 @@
 mod collector;
 mod config;
-mod identity;
 mod log;
 mod server;
 mod store;
@@ -226,7 +225,8 @@ fn human_duration(ms: i64) -> String {
 
 fn fingerprint(args: &Args) -> Result<(), String> {
     let config = load_config(args)?;
-    let identity = identity::load_or_create(&config.data_dir).map_err(|e| e.to_string())?;
+    let identity =
+        fy_tls::load_or_create(&config.data_dir, "fyscout").map_err(|e| e.to_string())?;
     fix_ownership(&config.data_dir);
     println!("{}", identity.fingerprint);
     Ok(())
@@ -237,7 +237,8 @@ fn run(args: &Args) -> Result<(), String> {
         return Err("fyscout run wird bisher nur unter Linux unterstützt".into());
     }
     let config = load_config(args)?;
-    let identity = identity::load_or_create(&config.data_dir).map_err(|e| e.to_string())?;
+    let identity =
+        fy_tls::load_or_create(&config.data_dir, "fyscout").map_err(|e| e.to_string())?;
     let tls = server::tls_config(&identity).map_err(|e| format!("TLS: {e}"))?;
     let store = open_store(&config)?;
     let scout_id = store.scout_id().map_err(|e| e.to_string())?;

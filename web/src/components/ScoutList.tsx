@@ -1,6 +1,5 @@
 import { CircleArrowUp, Lock, Search, X } from "lucide-react";
 
-import { LATEST_SCOUT_BUILD } from "../data/mock";
 import {
   diskPct,
   fullestDisk,
@@ -28,6 +27,8 @@ interface Props {
   status: StatusFilter;
   onStatusChange: (status: StatusFilter) => void;
   nowMs: number;
+  /** Neuester verfügbarer Scout-Build; null = unbekannt, dann gibt es keinen Update-Hinweis */
+  latestBuild: number | null;
 }
 
 const STATUS_FILTERS: StatusFilter[] = ["all", "online", "warning", "critical", "offline"];
@@ -40,6 +41,7 @@ export function ScoutList({
   status,
   onStatusChange,
   nowMs,
+  latestBuild,
 }: Props) {
   return (
     <Card className="flex min-w-0 flex-col gap-4 !p-0">
@@ -68,10 +70,10 @@ export function ScoutList({
         </p>
       ) : (
         <>
-          <ScoutTable rows={rows} nowMs={nowMs} />
+          <ScoutTable rows={rows} nowMs={nowMs} latestBuild={latestBuild} />
           <ul className="flex flex-col gap-2 px-3 pb-3 md:hidden">
             {rows.map((row) => (
-              <ScoutCard key={row.scout.id} {...row} nowMs={nowMs} />
+              <ScoutCard key={row.scout.id} {...row} nowMs={nowMs} latestBuild={latestBuild} />
             ))}
           </ul>
         </>
@@ -119,7 +121,12 @@ function metrics(scout: Scout) {
   };
 }
 
-function ScoutTable({ rows, nowMs }: { rows: ScoutRow[]; nowMs: number }) {
+interface RowContext {
+  nowMs: number;
+  latestBuild: number | null;
+}
+
+function ScoutTable({ rows, nowMs, latestBuild }: { rows: ScoutRow[] } & RowContext) {
   return (
     <div className="hidden pb-2 md:block">
       <table className="w-full table-fixed border-collapse text-left text-sm">
@@ -151,6 +158,7 @@ function ScoutTable({ rows, nowMs }: { rows: ScoutRow[]; nowMs: number }) {
                       <div className="truncate font-mono text-xs text-fg-muted">
                         {scout.hostname}
                       </div>
+                      <ScoutError scout={scout} />
                     </div>
                     <span className="sr-only">{statusLabel(status)}</span>
                   </div>
@@ -180,10 +188,10 @@ function ScoutTable({ rows, nowMs }: { rows: ScoutRow[]; nowMs: number }) {
                   />
                 </td>
                 <td className="px-3 py-3">
-                  <Version scout={scout} />
+                  <Version scout={scout} latestBuild={latestBuild} />
                 </td>
                 <td className="py-3 pr-5 pl-3 text-right text-[13px] whitespace-nowrap text-fg-secondary">
-                  {formatRelative(scout.lastSeenMs, nowMs)}
+                  <LastSeen scout={scout} nowMs={nowMs} />
                 </td>
               </tr>
             );
@@ -194,7 +202,7 @@ function ScoutTable({ rows, nowMs }: { rows: ScoutRow[]; nowMs: number }) {
   );
 }
 
-function ScoutCard({ scout, status, nowMs }: ScoutRow & { nowMs: number }) {
+function ScoutCard({ scout, status, nowMs, latestBuild }: ScoutRow & RowContext) {
   const m = metrics(scout);
   const offline = status === "offline";
   return (
@@ -203,6 +211,7 @@ function ScoutCard({ scout, status, nowMs }: ScoutRow & { nowMs: number }) {
         <div className="min-w-0">
           <div className="truncate font-medium">{scout.name}</div>
           <div className="truncate font-mono text-xs text-fg-muted">{scout.hostname}</div>
+          <ScoutError scout={scout} />
         </div>
         <StatusBadge status={status} />
       </div>
@@ -221,8 +230,8 @@ function ScoutCard({ scout, status, nowMs }: ScoutRow & { nowMs: number }) {
         </dd>
       </dl>
       <div className="flex items-center justify-between gap-3 text-xs text-fg-secondary">
-        <Version scout={scout} />
-        <span>{formatRelative(scout.lastSeenMs, nowMs)}</span>
+        <Version scout={scout} latestBuild={latestBuild} />
+        <LastSeen scout={scout} nowMs={nowMs} />
       </div>
     </li>
   );
@@ -243,11 +252,32 @@ function Tags({ tags }: { tags: string[] }) {
   );
 }
 
-function Version({ scout }: { scout: Scout }) {
-  const outdated = scout.build < LATEST_SCOUT_BUILD;
+function ScoutError({ scout }: { scout: Scout }) {
+  if (!scout.error) return null;
+  return (
+    <div title={scout.error} className="mt-0.5 truncate text-xs text-danger-fg">
+      {scout.error}
+    </div>
+  );
+}
+
+function LastSeen({ scout, nowMs }: { scout: Scout; nowMs: number }) {
+  if (scout.lastSeenMs == null) return <span>nie</span>;
+  return <span>{formatRelative(scout.lastSeenMs, nowMs)}</span>;
+}
+
+function Version({ scout, latestBuild }: { scout: Scout; latestBuild: number | null }) {
+  if (scout.build == null) {
+    return (
+      <span className="inline-flex rounded-full bg-surface-raised px-2 py-0.5 font-mono text-xs text-fg-muted">
+        –<span className="sr-only">Version unbekannt</span>
+      </span>
+    );
+  }
+  const outdated = latestBuild != null && scout.build < latestBuild;
   const readOnly = scout.scope === "read_only";
   const title = [
-    outdated ? `Update auf b${LATEST_SCOUT_BUILD} verfügbar` : "Aktuell",
+    outdated ? `Update auf b${latestBuild} verfügbar` : "Aktuell",
     readOnly ? "nur lesen, Remote-Updates deaktiviert" : null,
   ]
     .filter(Boolean)

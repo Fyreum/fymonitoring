@@ -1,4 +1,4 @@
-import { Cpu, HardDrive, MemoryStick, RadioTower } from "lucide-react";
+import { CloudOff, Cpu, HardDrive, MemoryStick, RadioTower } from "lucide-react";
 import { useMemo, useState } from "react";
 import type uPlot from "uplot";
 
@@ -7,9 +7,8 @@ import { KpiTile } from "./components/KpiTile";
 import { BottomNav, TopNav } from "./components/Navigation";
 import { ResourceChartCard } from "./components/ResourceChartCard";
 import { ScoutList, type ScoutRow, type StatusFilter } from "./components/ScoutList";
-import { Segmented } from "./components/ui";
+import { Card, Segmented } from "./components/ui";
 import { sparklineOptions } from "./components/UPlotChart";
-import { DEMO_SCOUTS } from "./data/mock";
 import {
   diskPct,
   fleetAverage,
@@ -19,6 +18,7 @@ import {
   scoutStatus,
   type Scout,
 } from "./data/model";
+import { useFleet, type Fleet } from "./data/useFleet";
 import { formatPct } from "./format";
 
 type Range = "15m" | "1h" | "6h";
@@ -39,9 +39,9 @@ function matchesQuery(scout: Scout, query: string): boolean {
 }
 
 export function App() {
-  const scouts = DEMO_SCOUTS;
-  const [nowMs] = useState(() => Date.now());
   const [range, setRange] = useState<Range>("1h");
+  const fleetData = useFleet(RANGES[range].seconds);
+  const { scouts, nowMs } = fleetData;
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
 
@@ -114,7 +114,7 @@ export function App() {
         <div className="mb-2 flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="eyebrow">
-              {counts.all} Scouts · {online} online · Demo-Daten
+              <SourceLine fleet={fleetData} total={counts.all} online={online} />
             </p>
             <h1 className="mt-2 text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[28px]">
               Übersicht
@@ -130,6 +130,21 @@ export function App() {
             }))}
           />
         </div>
+
+        {fleetData.error && (
+          <p
+            role="status"
+            className="flex items-start gap-2 rounded-tile bg-danger/10 px-4 py-3 text-sm text-danger-fg"
+          >
+            <CloudOff className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Basecamp nicht erreichbar, angezeigt wird der letzte Stand.{" "}
+              <span className="font-mono text-xs">{fleetData.error}</span>
+            </span>
+          </p>
+        )}
+
+        {fleetData.source === "live" && scouts.length === 0 && <NoScouts />}
 
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <KpiTile
@@ -192,9 +207,32 @@ export function App() {
           status={status}
           onStatusChange={setStatus}
           nowMs={nowMs}
+          latestBuild={fleetData.latestBuild}
         />
       </main>
       <BottomNav />
     </div>
+  );
+}
+
+function SourceLine({ fleet, total, online }: { fleet: Fleet; total: number; online: number }) {
+  if (fleet.source === "loading") return <>Verbinde mit Basecamp …</>;
+  return (
+    <>
+      {total} Scouts · {online} online
+      {fleet.source === "demo" && " · Demo-Daten"}
+    </>
+  );
+}
+
+function NoScouts() {
+  return (
+    <Card className="flex flex-col gap-2">
+      <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Noch keine Scouts</h2>
+      <p className="text-sm text-fg-secondary">
+        Installiere einen Scout auf einem Server, vertraue dort diesem Basecamp und trage den Scout
+        hier ein. Die Schritte stehen in der README unter „Scout einrichten“.
+      </p>
+    </Card>
   );
 }

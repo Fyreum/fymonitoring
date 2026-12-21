@@ -1,13 +1,19 @@
-//! Selbstsigniertes Zertifikat des Scouts. Basecamps pinnen dessen Fingerprint,
-//! eine CA ist daher nicht nötig.
+//! Gemeinsame TLS-Bausteine für Scout und Basecamp.
+//!
+//! Beide Seiten haben ein selbstsigniertes Zertifikat und pinnen den Fingerprint der
+//! Gegenseite – eine CA ist daher nicht nötig.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use fy_protocol::Fingerprint;
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+
+pub use rustls;
 
 const CERT_FILE: &str = "cert.pem";
 const KEY_FILE: &str = "key.pem";
@@ -16,6 +22,16 @@ pub struct Identity {
     pub cert: CertificateDer<'static>,
     pub key: PrivateKeyDer<'static>,
     pub fingerprint: Fingerprint,
+}
+
+/// Krypto-Provider für alle TLS-Verbindungen.
+///
+/// `ring` ist ab rustls 0.23.48 als „ohne Post-Quanten-Schlüsselaustausch“ markiert. Bewusst
+/// beibehalten: Es baut ohne cmake/nasm überall (auch beim musl-Cross-Compile).
+/// Wechsel auf aws-lc-rs: siehe docs/TECHSTACK.md.
+pub fn crypto_provider() -> Arc<CryptoProvider> {
+    #[allow(deprecated)]
+    Arc::new(rustls::crypto::ring::default_provider())
 }
 
 /// SHA-256 über die DER-Kodierung eines Zertifikats.
@@ -27,13 +43,14 @@ pub fn fingerprint_of(cert: &[u8]) -> Fingerprint {
 }
 
 /// Lädt Zertifikat und Schlüssel aus `dir` oder erzeugt sie beim ersten Aufruf.
-pub fn load_or_create(dir: &Path) -> io::Result<Identity> {
+/// `name` landet als Subject Alternative Name im Zertifikat (z. B. `fyscout`).
+pub fn load_or_create(dir: &Path, name: &str) -> io::Result<Identity> {
     let cert_path = dir.join(CERT_FILE);
     let key_path = dir.join(KEY_FILE);
 
     if !cert_path.exists() || !key_path.exists() {
-        let generated = rcgen::generate_simple_self_signed(vec!["fyscout".to_owned()])
-            .map_err(io::Error::other)?;
+        let generated =
+            rcgen::generate_simple_self_signed(vec![name.to_owned()]).map_err(io::Error::other)?;
         write_atomic(
             &key_path,
             generated.signing_key.serialize_pem().as_bytes(),
@@ -84,8 +101,8 @@ mod tests {
     #[test]
     fn created_once_then_reused() {
         let dir = tempfile::tempdir().unwrap();
-        let first = load_or_create(dir.path()).unwrap();
-        let second = load_or_create(dir.path()).unwrap();
+        let first = load_or_create(dir.path(), "test").unwrap();
+        let second = load_or_create(dir.path(), "test").unwrap();
         assert_eq!(first.fingerprint, second.fingerprint);
         assert_eq!(first.fingerprint, fingerprint_of(&second.cert));
         assert!(!dir.path().join("key.tmp").exists());
@@ -96,7 +113,7 @@ mod tests {
     fn key_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        load_or_create(dir.path()).unwrap();
+        load_or_create(dir.path(), "test").unwrap();
         let mode = fs::metadata(dir.path().join(KEY_FILE))
             .unwrap()
             .permissions()

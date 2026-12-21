@@ -1,4 +1,4 @@
-// Deterministische Demo-Daten, bis das Basecamp eine API hat.
+// Deterministische Demo-Daten für die Web-UI ohne Basecamp (`npm run dev` ohne Backend, `?demo`).
 
 import type { DiskInfo, Scope, Scout } from "./model";
 
@@ -169,21 +169,27 @@ function generate(nowS: number): Scout[] {
       mem = mem.map((v, i) => (i < cut ? v : null));
     }
 
-    const disks: DiskInfo[] = def.disks.map(([mount, totalGb, ratio]) => ({
-      mount,
-      totalBytes: totalGb * GB,
-      usedBytes: Math.round(totalGb * ratio * GB),
-    }));
+    const disks: DiskInfo[] = def.disks.map(([mount, totalGb, ratio]) => {
+      const usedBytes = Math.round(totalGb * ratio * GB);
+      return {
+        mount,
+        totalBytes: totalGb * GB,
+        usedBytes,
+        availableBytes: totalGb * GB - usedBytes,
+      };
+    });
 
     return {
       id: `scout-${index + 1}`,
       name: def.name,
       hostname: def.hostname,
+      address: `${def.hostname}:7443`,
       target: def.target,
       build: def.build,
       scope: def.scope,
       tags: def.tags,
       lastSeenMs: lastSeenS * 1000,
+      error: def.offlineSinceMin ? "GET /v1/info: Verbindung abgelehnt" : null,
       cores: def.cores,
       memTotalBytes: def.memGb * GB,
       disks,
@@ -192,4 +198,6 @@ function generate(nowS: number): Scout[] {
   });
 }
 
-export const DEMO_SCOUTS: Scout[] = generate(Date.now() / 1000);
+export function demoScouts(nowMs: number): Scout[] {
+  return generate(nowMs / 1000);
+}

@@ -8,3 +8,19 @@ publish.workspace = true
 
 [dependencies]
 fy-protocol.workspace = true
+fy-tls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+rusqlite = { version = "0.40.2", default-features = false, features = ["bundled", "cache"] }
+# Die gebaute Web-UI (web/dist) wird ins Binary eingebettet.
+rust-embed = { version = "8.14.0", default-features = false, features = ["mime-guess"] }
+tokio = { version = "1.55.0", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
+http-body-util = "0.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

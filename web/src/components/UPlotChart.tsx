@@ -63,10 +63,14 @@ function withAlpha(hex: string, alpha: number): string {
   return /^#[0-9a-f]{6}$/i.test(hex) ? `${hex}${a}` : hex;
 }
 
-/** Letzter Wert einer Serie (Legende ohne Cursor). */
+/** Letzter vorhandener Wert einer Serie (Legende ohne Cursor); das laufende Fenster ist oft leer. */
 function latest(u: uPlot, sidx: number): number | null {
   const values = u.data[sidx];
-  return values.length > 0 ? (values[values.length - 1] ?? null) : null;
+  for (let i = values.length - 1; i >= 0; i--) {
+    const v = values[i];
+    if (v != null) return v;
+  }
+  return null;
 }
 
 /** Flächenfüllung als Verlauf von 28 % → 0 % der Serienfarbe (DESIGN.md 2.3). */

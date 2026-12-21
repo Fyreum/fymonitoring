@@ -1,5 +1,5 @@
 // Datenmodell der Web-UI und abgeleitete Werte (Status, Aggregate).
-// Wird später von der Basecamp-API befüllt; bis dahin liefert mock.ts Demo-Daten.
+// Befüllt aus der Basecamp-API (api.ts) oder, ohne Basecamp, aus den Demo-Daten (mock.ts).
 
 export type Scope = "update" | "read_only";
 export type ScoutStatus = "online" | "warning" | "critical" | "offline";
@@ -8,6 +8,8 @@ export type Level = "ok" | "warning" | "critical";
 export interface DiskInfo {
   mount: string;
   usedBytes: number;
+  /** Für normale Benutzer frei; ohne die für root reservierten Blöcke. */
+  availableBytes: number;
   totalBytes: number;
 }
 
@@ -16,11 +18,17 @@ export interface Scout {
   /** Anzeigename; Default ist der Hostname, im Basecamp umbenennbar. */
   name: string;
   hostname: string;
+  /** host:port, unter dem das Basecamp den Scout abfragt */
+  address: string;
   target: string;
-  build: number;
+  /** null, solange der Scout noch nie erreicht wurde */
+  build: number | null;
   scope: Scope;
   tags: string[];
-  lastSeenMs: number;
+  /** Letzter erfolgreicher Abruf durch das Basecamp; null = noch nie erreicht */
+  lastSeenMs: number | null;
+  /** Letzter Abruffehler des Basecamps, null wenn der letzte Abruf geklappt hat */
+  error: string | null;
   cores: number;
   memTotalBytes: number;
   disks: DiskInfo[];
@@ -56,8 +64,10 @@ export function lastValue(values: (number | null)[]): number | null {
   return null;
 }
 
+/** Belegung wie bei `df`: belegt / (belegt + frei), die root-Reserve zählt nicht als frei. */
 export function diskPct(disk: DiskInfo): number {
-  return disk.totalBytes > 0 ? (disk.usedBytes / disk.totalBytes) * 100 : 0;
+  const usable = disk.usedBytes + disk.availableBytes;
+  return usable > 0 ? (disk.usedBytes / usable) * 100 : 0;
 }
 
 /** Die am stärksten belegte Disk eines Scouts. */
@@ -69,7 +79,7 @@ export function fullestDisk(scout: Scout): DiskInfo | null {
 }
 
 export function scoutStatus(scout: Scout, nowMs: number): ScoutStatus {
-  if (nowMs - scout.lastSeenMs > OFFLINE_AFTER_MS) return "offline";
+  if (scout.lastSeenMs == null || nowMs - scout.lastSeenMs > OFFLINE_AFTER_MS) return "offline";
   const levels: Level[] = [
     level(lastValue(scout.series.cpu) ?? 0, THRESHOLDS.cpu),
     level(lastValue(scout.series.mem) ?? 0, THRESHOLDS.mem),

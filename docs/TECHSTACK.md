@@ -10,12 +10,12 @@ FyMonitoring besteht aus zwei Teilen:
 | Bereich | Wahl |
 |---|---|
 | Scout | Rust, statisches musl-Binary, tokio (single-threaded), axum/hyper + rustls, SQLite (`rusqlite`, bundled), Metriken direkt aus `/proc` |
-| Basecamp-Backend | Rust (axum, tokio, reqwest + rustls), SQLite (WAL) mit Rollups, ein Binary mit eingebetteter Web-UI |
+| Basecamp-Backend | Rust (axum, tokio, hyper-Client + rustls), SQLite (WAL), ein Binary mit eingebetteter Web-UI |
 | Web-UI | React + TypeScript + Vite, Tailwind CSS v4, Lucide-Icons, uPlot für Zeitreihen; später TanStack Query/Router/Table |
 | Protokoll | HTTPS mit mTLS und Zertifikats-Pinning, JSON, Pull + Ack |
 | Versionierung | Ganzzahlige Build-Nummer je Komponente + separate Protokollversion |
 | Updates | Ed25519-signierte Scout-Binaries, vom Basecamp verteilt |
-| Repo | Cargo-Workspace (`crates/`) + npm-Projekt (`web/`), gemeinsames Crate `fy-protocol` |
+| Repo | Cargo-Workspace (`crates/`) + npm-Projekt (`web/`), gemeinsame Crates `fy-protocol` und `fy-tls` |
 
 ## Warum Rust für beide Teile
 
@@ -33,7 +33,7 @@ Direkt aus dem Kernel gelesen, ohne Zusatzbibliothek (`sysinfo` lädt deutlich m
 | `/proc/stat` | CPU-Auslastung (Delta zwischen zwei Messungen), Kerne |
 | `/proc/meminfo` | RAM gesamt/belegt/verfügbar, Swap |
 | `/proc/loadavg` | Load 1/5/15 |
-| `statvfs()` + `/proc/self/mounts` | Belegung je Mount (Pseudo-FS wie tmpfs/overlay/proc gefiltert) |
+| `statvfs()` + `/proc/self/mounts` | Belegung je Mount (Pseudo-FS wie tmpfs/overlay/proc gefiltert, ebenso volle Read-only-Abbilder) |
 | `/proc/diskstats` | Disk-I/O (später) |
 | `/proc/net/dev` | Netzwerk rx/tx pro Interface (Rate) |
 
@@ -105,20 +105,40 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
 
 ## Basecamp
 
-- **Poller:** ein Task pro Scout; holt Seiten ab `last_seq`, schreibt sie in einer Transaktion und ackt erst danach (at-least-once). Der Primärschlüssel `(scout_id, seq)` macht doppelt gelieferte Daten harmlos.
-- **Speicher:** SQLite (WAL) mit breiten Tabellen — eine Zeile pro Messzeitpunkt (`samples`), dazu `disk_samples` (pro Mount) und `net_samples` (pro Interface). Rollup-Tabellen für 1 min und 1 h (min/avg/max) mit eigener Aufbewahrung; Abfragen wählen die Auflösung passend zum Zeitraum.
+- **Identität:** Beim ersten Start entsteht `data_dir/cert.pem` + `key.pem` (selbstsigniert, `fy-tls`, dasselbe Crate wie beim Scout). `fybasecamp fingerprint` gibt den Fingerprint für `fyscout trust` aus.
+- **Scout-Verwaltung:** Adresse (`host[:port]`, Default-Port 7443), optional der erwartete Fingerprint, Anzeigename und Tags. Ohne Fingerprint pinnt das Basecamp beim ersten Kontakt (TOFU); ändert sich das Zertifikat danach, bricht der Abruf mit einer deutlichen Meldung ab, bis der Fingerprint bestätigt oder zurückgesetzt wird.
+- **Poller:** ein Task pro Scout. Je Durchlauf `GET /v1/info` (Hostname, Build, Scope, Protokollversion), dann Seiten zu je 1000 Messwerten ab `last_seq`; jede Seite wird in einer Transaktion gespeichert und erst danach bestätigt (at-least-once). Fehler landen in `last_error`, der Abstand wächst bis 5 min. Meldet ein Scout eine neue `scout_uid` (neu installiert), beginnt der Abruf wieder bei 0.
+- **Speicher:** SQLite (WAL, `data_dir/basecamp.db`), ein Schreib- und ein Lese-Handle. `samples` hat eine Zeile pro Scout und Zeitpunkt (CPU, RAM, Swap, Load, Netz summiert über alle Interfaces), `disk_samples` eine pro Mount; Primärschlüssel `(scout_id, ts_ms[, mount])`, doppelt gelieferte Werte werden ignoriert. Aufbewahrung `retention_days` (Default 30), stündlich bereinigt.
   - Größenordnung: 100 Scouts × 10 s ≈ 860 000 Zeilen/Tag — unkritisch für SQLite.
-  - Storage hinter einem Trait; bei mehreren hundert Scouts ist TimescaleDB der Upgrade-Pfad.
-- **Metadaten je Scout:** Anzeigename (Default: Hostname, umbenennbar), Tags, Update-Richtlinie, gepinnter Fingerprint.
-- **Web-Server:** axum liefert REST-API und Server-Sent Events für Live-Ansichten; die gebaute Web-UI wird per `rust-embed` ins Binary eingebettet. Login zunächst als einzelner Admin (argon2 + Session-Cookie), OIDC später. TLS eingebaut (`rustls-acme`) oder hinter einem Reverse-Proxy wie Caddy.
-- **Auslieferung:** einzelnes Binary und Docker-Image.
+  - Später: Rollup-Tabellen (1 min / 1 h, min/avg/max) für lange Zeiträume; bei mehreren hundert Scouts ist TimescaleDB der Upgrade-Pfad.
+- **Zeitreihen:** Die API mittelt serverseitig in Fenster fester Breite (`step`), ausgerichtet an Vielfachen von `step`, damit sich Punkte beim Nachladen nicht verschieben. Alle Scouts teilen dieselbe Zeitachse; leere Fenster sind `null` (Lücke im Chart).
+- **Web-Server:** axum liefert die REST-API unter `/api/v1` und die per `rust-embed` eingebettete Web-UI (`web/dist`, SPA-Fallback auf `index.html`). Fehlt der Web-Build beim Kompilieren, zeigt `/` einen Hinweis statt der UI.
+- **Noch offen:** Login (einzelner Admin mit argon2 + Session-Cookie, OIDC später), eingebautes TLS (`rustls-acme`) oder Reverse-Proxy. Bis dahin lauscht das Basecamp standardmäßig nur auf `127.0.0.1` und warnt beim Start, wenn es auf anderen Adressen lauscht.
+- **Auslieferung:** einzelnes Binary, später zusätzlich ein Docker-Image.
+
+### Konfiguration
+`basecamp.toml` im Arbeitsverzeichnis oder `--config <pfad>`; fehlt die Datei, gelten die Defaults. Vorlage: `packaging/basecamp.toml` (`listen`, `data_dir`, `poll_interval_secs`, `retention_days`).
+
+### REST-API (Web-UI → Basecamp)
+```
+GET    /api/v1/basecamp              → Build, Protokoll, Fingerprint, Abfragetakt
+GET    /api/v1/scouts                → alle Scouts mit letztem Messwert und Disks
+POST   /api/v1/scouts                {"address", "fingerprint"?, "name"?, "tags"?} → 201 / 409
+GET    /api/v1/scouts/{id}
+PATCH  /api/v1/scouts/{id}           {"address"?, "name"?, "tags"?, "fingerprint"?}  (name/fingerprint: null setzt zurück)
+DELETE /api/v1/scouts/{id}           → Scout samt Messwerten löschen
+GET    /api/v1/series?from&to&step&scout
+       → {"t": [s…], "scouts": {"<id>": {"cpu", "mem", "load1", "net_rx", "net_tx"}}}
+```
+Zeiten in Unix-Millisekunden (`t` in Sekunden, wie uPlot es erwartet). Ohne `step` wählt der Server ~600 Punkte. Fehler kommen als `{"error": "…"}`.
 
 ## Web-UI
 
 - React + TypeScript + Vite als SPA (kein SSR nötig — sie liegt hinter einem Login und wird vom Basecamp ausgeliefert).
 - Tailwind CSS v4; alle Farben als CSS-Variablen mit Hell- und Dunkel-Wert (siehe `DESIGN.md`, Quelle `web/src/styles.css`). Theme: Auto/Hell/Dunkel.
 - **uPlot** für Zeitreihen (~50 KB, flüssig bei 100 000+ Punkten); Sparklines ebenfalls uPlot, Gauges/Balken als eigenes SVG/CSS statt großer Chart-Bibliothek.
-- Mit der echten API kommen dazu: TanStack Query (Caching, Polling), TanStack Router (Filterzustand in der URL → teilbare Ansichten), TanStack Table (Sortieren/Filtern), Radix Primitives für Dialoge/Dropdowns.
+- Daten kommen über `web/src/data/api.ts` aus der REST-API und werden im Abfragetakt des Basecamps nachgeladen (`useFleet`, pausiert in Hintergrund-Tabs). Die Fensterbreite der Zeitreihe ist mindestens 1,5 Messintervalle, damit keine Lücken entstehen. Ist kein Basecamp erreichbar (z. B. `npm run dev` ohne Backend) oder steht `?demo` in der URL, zeigt die UI Demo-Daten.
+- Mit Detailseiten und Dialogen kommen dazu: TanStack Query (Caching), TanStack Router (Filterzustand in der URL → teilbare Ansichten), TanStack Table (Sortieren/Filtern), Radix Primitives für Dialoge/Dropdowns.
 - Schriften selbst gehostet (`@fontsource-variable/inter`, `…/jetbrains-mono`), da das Basecamp evtl. ohne Internet läuft.
 - PWA-Manifest, damit sich das Basecamp auf dem Handy installieren lässt.
 
@@ -148,10 +168,12 @@ Durch die Signatur kann selbst ein kompromittiertes Basecamp nur offizielle Buil
 fymonitoring/
 ├─ crates/
 │  ├─ protocol/    # fy-protocol: gemeinsame Typen, Build, PROTOCOL_VERSION
+│  ├─ tls/         # fy-tls: Zertifikat erzeugen/laden, Fingerprint, rustls-Provider
 │  ├─ scout/       # fyscout
 │  └─ basecamp/    # fybasecamp
 ├─ web/            # React-App (npm)
-├─ packaging/      # install.sh, systemd-Unit, Default-Config
+├─ packaging/      # install.sh, systemd-Unit, Default-Configs
+├─ scripts/        # Build-Hilfen
 ├─ docs/           # dieses Dokument
 └─ DESIGN.md       # Design-System der Web-UI
 ```
@@ -173,7 +195,9 @@ rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rus
 - [x] Installer-, systemd- und Config-Vorlagen
 - [x] Scout: Collector (`/proc`), SQLite-Puffer, HTTPS-Server mit mTLS, `trust`/`untrust`/`basecamps`/`fingerprint`
 - [ ] Scout: Installer und systemd-Unit auf einem echten Server testen
-- [ ] Basecamp: Zertifikat, Scout-Verwaltung, Poller, Speicher + Rollups, REST-API, Web-UI einbetten
-- [ ] Web-UI an echte API anbinden, Scout-Detailseite, „Scout hinzufügen“-Dialog
+- [x] Basecamp: Zertifikat, Scout-Verwaltung mit Pinning, Poller, Speicher, REST-API, eingebettete Web-UI
+- [x] Web-UI an die echte API angebunden (Demo-Daten als Fallback)
+- [ ] Basecamp: Login, Systemd-Unit/Docker-Image, Rollups für lange Zeiträume
+- [ ] Web-UI: „Scout hinzufügen“-Dialog mit Install-Einzeiler, Scout-Detailseite (Load, Netz, Disks), Bearbeiten/Löschen
 - [ ] CI: musl-Builds, Signieren, Releases mit Build-Nummern
 - [ ] Update-Mechanismus inkl. Rollback

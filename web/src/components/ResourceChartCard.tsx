@@ -27,15 +27,19 @@ interface Props {
 
 export function ResourceChartCard({ scouts, from, rangeLabel }: Props) {
   const [metric, setMetric] = useState<Metric>("cpu");
-  // `scouts` ist im Aufrufer memoisiert; der Chart wird nur bei geänderter Auswahl neu aufgebaut.
   const shown = useMemo(() => scouts.slice(0, MAX_SERIES), [scouts]);
 
+  // Neu aufbauen nur, wenn sich die Serien ändern, nicht bei jedem Nachladen der Live-Daten.
+  const labelsKey = JSON.stringify(shown.map((s) => s.name));
   const makeOptions = useMemo(
     () =>
       percentTimeSeriesOptions(
-        shown.map((s, i) => ({ label: s.name, colorVar: SERIES_COLORS[i] })),
+        (JSON.parse(labelsKey) as string[]).map((label, i) => ({
+          label,
+          colorVar: SERIES_COLORS[i],
+        })),
       ),
-    [shown],
+    [labelsKey],
   );
 
   const data = useMemo<uPlot.AlignedData>(() => {
