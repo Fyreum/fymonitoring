@@ -334,7 +334,14 @@ export function Notice({
 }
 
 /** Befehl zum Kopieren; ohne HTTPS wird der Text stattdessen markiert. */
-export function CommandBlock({ command }: { command: string }) {
+export function CommandBlock({
+  command,
+  copyLabel = "Befehl kopieren",
+}: {
+  command: string;
+  /** Zugänglicher Name des Kopier-Buttons */
+  copyLabel?: string;
+}) {
   const codeRef = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
 
@@ -368,7 +375,7 @@ export function CommandBlock({ command }: { command: string }) {
       <button
         type="button"
         onClick={copy}
-        aria-label={copied ? "Kopiert" : "Befehl kopieren"}
+        aria-label={copied ? "Kopiert" : copyLabel}
         title={copied ? "Kopiert" : "Kopieren"}
         className="absolute top-2 right-2 grid size-8 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg"
       >

@@ -17,7 +17,7 @@ use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::header::{COOKIE, HOST, ORIGIN, SET_COOKIE};
+use axum::http::header::{COOKIE, HOST, ORIGIN, SET_COOKIE, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 
 use crate::api::{ApiError, ApiState};
+use crate::store::SessionClient;
 use crate::{log, now_ms};
 
 pub const COOKIE_NAME: &str = "fy_session";
@@ -39,6 +40,8 @@ const TOUCH_AFTER_MS: i64 = 3_600_000;
 pub const MIN_PASSWORD_CHARS: usize = 8;
 const MAX_PASSWORD_BYTES: usize = 1024;
 const MAX_USERNAME_CHARS: usize = 64;
+/// Gespeicherter User-Agent einer Sitzung, nur zur Anzeige.
+const MAX_USER_AGENT_BYTES: usize = 512;
 
 /// Fehlversuche je IP (IPv6: je /64) und Zeitfenster.
 const MAX_FAILURES: u32 = 10;
@@ -116,7 +119,7 @@ impl Auth {
         (token, hash)
     }
 
-    async fn hash(&self, password: String) -> Result<String, ApiError> {
+    pub(crate) async fn hash(&self, password: String) -> Result<String, ApiError> {
         let _permit = self.hashing.acquire().await.expect("Semaphore offen");
         tokio::task::spawn_blocking(move || hash_password(&password))
             .await
@@ -272,7 +275,7 @@ fn read_cookie(headers: &HeaderMap) -> Option<&str> {
 
 /// Läuft die Verbindung zum Browser über HTTPS (Reverse-Proxy setzt `X-Forwarded-Proto`)?
 /// Ein gefälschter Header macht das Cookie nur `Secure` – und damit über HTTP unbrauchbar.
-fn is_https(headers: &HeaderMap) -> bool {
+pub(crate) fn is_https(headers: &HeaderMap) -> bool {
     headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
@@ -289,7 +292,7 @@ fn session_cookie(token: &str, secure: bool) -> HeaderValue {
     .expect("Token ist hex")
 }
 
-fn clear_cookie(secure: bool) -> HeaderValue {
+pub(crate) fn clear_cookie(secure: bool) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
         "{COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"
@@ -302,7 +305,7 @@ fn clear_cookie(secure: bool) -> HeaderValue {
 pub struct CurrentSession {
     pub user_id: i64,
     pub name: String,
-    token_hash: String,
+    pub(crate) token_hash: String,
 }
 
 /// Lässt nur Anfragen mit gültiger Sitzung durch und verlängert diese bei Bedarf.
@@ -377,6 +380,65 @@ fn is_same_origin(headers: &HeaderMap) -> bool {
             .is_some_and(|(_, authority)| authority.as_bytes() == host.as_bytes()),
         (Some(_), None) => false,
     }
+}
+
+/// Adresse des Browsers für die Sitzungsliste. Hinter einem Reverse-Proxy auf demselben Host
+/// (Verbindung von Loopback) zählt der letzte Eintrag von `X-Forwarded-For` – den hat der Proxy
+/// selbst angehängt. Nur zur Anzeige; das Limit für Fehlversuche nutzt weiter die Verbindung.
+fn client_ip(peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+    if !peer.is_loopback() {
+        return peer;
+    }
+    headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .last()
+        .and_then(|ip| ip.trim().parse().ok())
+        .unwrap_or(peer)
+}
+
+fn session_client(peer: IpAddr, headers: &HeaderMap) -> SessionClient {
+    let user_agent = headers
+        .get(USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|ua| !ua.is_empty())
+        .map(|ua| {
+            let mut end = ua.len().min(MAX_USER_AGENT_BYTES);
+            while !ua.is_char_boundary(end) {
+                end -= 1;
+            }
+            ua[..end].to_owned()
+        });
+    SessionClient {
+        user_agent,
+        ip: Some(client_ip(peer, headers).to_string()),
+    }
+}
+
+/// Bestätigt eine Aktion mit dem Passwort des angemeldeten Kontos (Passwortwechsel, Konten
+/// anlegen, fremde Passwörter setzen). Fehlversuche zählen wie beim Login; 403 statt 401, weil
+/// die Sitzung selbst gültig bleibt und die Web-UI nicht abmelden soll.
+pub(crate) async fn confirm_password(
+    state: &ApiState,
+    ip: IpAddr,
+    user_id: i64,
+    password: String,
+) -> Result<(), ApiError> {
+    state.auth.limited(ip)?;
+    let user = state.db.read(move |s| s.user_by_id(user_id)).await?;
+    let hash = user.map(|u| u.password_hash);
+    if password.len() > MAX_PASSWORD_BYTES || !state.auth.verify(hash, password).await {
+        state.auth.failed(ip);
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "Aktuelles Passwort falsch",
+        ));
+    }
+    state.auth.succeeded(ip);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -455,7 +517,7 @@ pub async fn login(
     };
     state.auth.succeeded(ip);
     log::info(format_args!("{} hat sich von {ip} angemeldet", user.name));
-    start_session(&state, user.id, user.name, &headers).await
+    start_session(&state, user.id, user.name, ip, &headers).await
 }
 
 #[derive(Deserialize)]
@@ -510,20 +572,22 @@ pub async fn setup(
     log::info(format_args!(
         "Konto {name} über die Web-UI eingerichtet (von {ip})"
     ));
-    start_session(&state, id, name, &headers).await
+    start_session(&state, id, name, ip, &headers).await
 }
 
 async fn start_session(
     state: &ApiState,
     user_id: i64,
     name: String,
+    peer: IpAddr,
     headers: &HeaderMap,
 ) -> Result<Response, ApiError> {
     let (token, hash) = state.auth.new_token();
     let now = now_ms();
+    let client = session_client(peer, headers);
     state
         .db
-        .write(move |s| s.create_session(&hash, user_id, now, now + SESSION_IDLE_MS))
+        .write(move |s| s.create_session(&hash, user_id, now, now + SESSION_IDLE_MS, &client))
         .await?;
     let body = SessionInfo {
         user: Some(UserInfo { name }),
@@ -563,21 +627,8 @@ pub async fn change_password(
     Extension(session): Extension<CurrentSession>,
     Json(body): Json<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
-    let ip = peer.ip();
-    state.auth.limited(ip)?;
     let user_id = session.user_id;
-    let user = state.db.read(move |s| s.user_by_id(user_id)).await?;
-    let hash = user.map(|u| u.password_hash);
-    let current = body.current;
-    if current.len() > MAX_PASSWORD_BYTES || !state.auth.verify(hash, current).await {
-        state.auth.failed(ip);
-        // 403 statt 401: die Sitzung selbst ist gültig, die Web-UI soll nicht abmelden.
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "Aktuelles Passwort falsch",
-        ));
-    }
-    state.auth.succeeded(ip);
+    confirm_password(&state, peer.ip(), user_id, body.current).await?;
     validate_password(&body.new).map_err(ApiError::bad_request)?;
     let hash = state.auth.hash(body.new).await?;
     let keep = session.token_hash;
@@ -719,5 +770,34 @@ mod tests {
         assert!(!auth.check_setup_code("AAAA-AAAA"));
         auth.clear_setup_code();
         assert_ne!(auth.setup_code(), code, "neuer Code nach dem Zurücksetzen");
+    }
+
+    #[test]
+    fn session_client_info() {
+        let direct: IpAddr = "203.0.113.7".parse().unwrap();
+        let local: IpAddr = "127.0.0.1".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("1.1.1.1, 198.51.100.4"),
+        );
+        assert_eq!(
+            client_ip(direct, &headers),
+            direct,
+            "ohne Proxy zählt die Verbindung"
+        );
+        assert_eq!(
+            client_ip(local, &headers),
+            "198.51.100.4".parse::<IpAddr>().unwrap(),
+            "vom Proxy angehängt"
+        );
+        headers.insert("x-forwarded-for", HeaderValue::from_static("kaputt"));
+        assert_eq!(client_ip(local, &headers), local);
+
+        headers.insert(USER_AGENT, HeaderValue::from_str(&"x".repeat(600)).unwrap());
+        let client = session_client(direct, &headers);
+        assert_eq!(client.user_agent.unwrap().len(), MAX_USER_AGENT_BYTES);
+        assert_eq!(client.ip.as_deref(), Some("203.0.113.7"));
+        assert_eq!(session_client(direct, &HeaderMap::new()).user_agent, None);
     }
 }

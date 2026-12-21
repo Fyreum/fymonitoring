@@ -197,6 +197,7 @@ function generate(nowS: number, rangeS: number): Scout[] {
       };
     });
 
+    const cpuNow = lastValue(cpu);
     return {
       id: `scout-${index + 1}`,
       name: def.name,
@@ -208,6 +209,7 @@ function generate(nowS: number, rangeS: number): Scout[] {
       tags: def.tags,
       lastSeenMs: lastSeenS * 1000,
       error: def.offlineSinceMin ? "GET /v1/info: Verbindung abgelehnt" : null,
+      load1: cpuNow == null ? null : round((cpuNow / 100) * def.cores * 0.85, 2),
       cores: def.cores,
       memTotalBytes: def.memGb * GB,
       disks,
