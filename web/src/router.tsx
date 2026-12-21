@@ -7,6 +7,7 @@ export type Route =
   | { page: "overview" }
   | { page: "scouts" }
   | { page: "scout"; id: string }
+  | { page: "alerts" }
   | { page: "settings" }
   | { page: "notFound" };
 
@@ -18,6 +19,7 @@ function parse(pathname: string): Route {
   if (/^\/settings\/?$/.test(pathname)) return { page: "settings" };
   const scout = /^\/scouts\/([^/]+)\/?$/.exec(pathname);
   if (scout) return { page: "scout", id: decodeURIComponent(scout[1]) };
+  if (/^\/alerts\/?$/.test(pathname)) return { page: "alerts" };
   return { page: "notFound" };
 }
 
@@ -40,6 +42,7 @@ export const paths = {
   /** `query` ohne „?“, z. B. aus `URLSearchParams.toString()` */
   scouts: (query = "") => (query ? `/scouts?${query}` : "/scouts"),
   scout: (id: string) => `/scouts/${encodeURIComponent(id)}`,
+  alerts: () => "/alerts",
   settings: () => "/settings",
 };
 

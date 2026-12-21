@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import type uPlot from "uplot";
 
 import { AddScoutDialog } from "../components/AddScoutDialog";
+import { ActiveAlertsBanner } from "../components/AlertParts";
 import { DiskCard } from "../components/DiskCard";
 import { KpiTile } from "../components/KpiTile";
 import { ResourceChartCard } from "../components/ResourceChartCard";
@@ -125,6 +126,7 @@ export function Overview({ mode, range, onRangeChange }: Props) {
       </div>
 
       {fleetData.error && <UnreachableBanner error={fleetData.error} />}
+      <ActiveAlertsBanner />
 
       {fleetData.source === "live" && scouts.length === 0 && (
         <NoScouts onAdd={() => setAdding(true)} />

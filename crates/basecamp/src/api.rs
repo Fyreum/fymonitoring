@@ -40,6 +40,7 @@ pub struct ApiState {
     /// Geladene Konfiguration und ihr Pfad, für die Anzeige unter „Einstellungen“
     pub config: Config,
     pub config_path: PathBuf,
+    pub alerts: Arc<crate::alerts::Alerts>,
 }
 
 type Shared = Arc<ApiState>;
@@ -73,6 +74,7 @@ pub fn router(state: Shared) -> Router {
             get(accounts::list_sessions).delete(accounts::end_other_sessions),
         )
         .route("/api/v1/auth/sessions/{id}", delete(accounts::end_session))
+        .merge(crate::alerts::api::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,

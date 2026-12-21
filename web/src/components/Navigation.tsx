@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 
 import { Link, paths, useRoute, type Route } from "../router";
 import { useTheme, type ThemePreference } from "../theme";
+import { AlertCountBadge } from "./AlertParts";
 import { Segmented } from "./ui";
 
 interface NavItem {
@@ -34,7 +35,7 @@ const NAV: NavItem[] = [
     pages: ["overview"],
   },
   { id: "scouts", label: "Scouts", icon: Server, to: paths.scouts(), pages: ["scouts", "scout"] },
-  { id: "alerts", label: "Alarme", icon: Bell },
+  { id: "alerts", label: "Alarme", icon: Bell, to: paths.alerts(), pages: ["alerts"] },
   {
     id: "settings",
     label: "Einstellungen",
@@ -139,6 +140,7 @@ export function TopNav({ account }: { account?: ReactNode }) {
               }`}
             >
               {item.label}
+              {item.id === "alerts" && <AlertCountBadge />}
             </NavEntry>
           ))}
         </nav>
@@ -165,11 +167,12 @@ export function BottomNav() {
           <NavEntry
             key={id}
             item={item}
-            className={`flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-[14px] text-[11px] font-medium disabled:opacity-50 ${
+            className={`relative flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 rounded-[14px] text-[11px] font-medium disabled:opacity-50 ${
               isActive(item, route) ? "bg-surface-raised text-fg" : "text-fg-muted"
             }`}
           >
             <Icon className="size-[18px]" strokeWidth={1.75} aria-hidden="true" />
+            {id === "alerts" && <AlertCountBadge corner />}
             {label}
           </NavEntry>
         );

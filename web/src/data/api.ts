@@ -187,7 +187,10 @@ const AUTH_PATH = "/api/v1/auth/";
 const PUBLIC_AUTH = ["session", "login", "setup", "logout"].map((p) => AUTH_PATH + p);
 
 /** JSON-Anfrage; Fehlertexte des Basecamps (`{"error": …}`) landen in der ApiError. */
-async function request<T>(path: string, { method = "GET", body, signal }: RequestOptions = {}) {
+export async function request<T>(
+  path: string,
+  { method = "GET", body, signal }: RequestOptions = {},
+) {
   const res = await fetch(path, {
     method,
     signal,

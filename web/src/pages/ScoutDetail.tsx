@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type uPlot from "uplot";
 
+import { ScoutActiveAlerts, ScoutAlertHistory } from "../components/AlertParts";
 import { KpiTile } from "../components/KpiTile";
 import { RemoveScoutDialog, EditScoutDialog } from "../components/ScoutDialogs";
 import { ScoutUpdate } from "../components/ScoutUpdate";
@@ -252,6 +253,7 @@ function DetailView({
           onRetried={onChanged}
         />
       )}
+      <ScoutActiveAlerts scoutId={scout.id} nowMs={nowMs} demo={demo} />
       <ScoutUpdate
         mode={mode}
         detail={detail}
@@ -356,6 +358,7 @@ function DetailView({
         />
       </div>
 
+      <ScoutAlertHistory mode={mode} scoutId={scout.id} />
       <Details detail={detail} nowMs={nowMs} />
 
       <EditScoutDialog

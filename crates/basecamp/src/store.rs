@@ -16,7 +16,7 @@ use serde::Serialize;
 pub use rusqlite::Error;
 pub type Result<T> = std::result::Result<T, Error>;
 
-const SCHEMA_VERSION: i32 = 5;
+const SCHEMA_VERSION: i32 = 6;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE scouts (
@@ -244,8 +244,14 @@ ALTER TABLE scouts ADD COLUMN update_ms INTEGER;
 ";
 
 /// Schema-Schritte in Reihenfolge; Index + 1 = `user_version` danach.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] =
-    [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
+    SCHEMA_V1,
+    SCHEMA_V2,
+    SCHEMA_V3,
+    SCHEMA_V4,
+    SCHEMA_V5,
+    crate::alerts::store::SCHEMA,
+];
 
 /// So lange gilt ein Update als laufend; danach darf ein neues beginnen (z. B. nach einem
 /// Neustart des Basecamps mitten in der Übertragung).
@@ -414,7 +420,7 @@ pub struct DiskBucket {
 }
 
 pub struct Store {
-    /// Auch für `rollup.rs`, das auf denselben Tabellen arbeitet.
+    /// Auch für `rollup.rs` und Module mit eigenen Tabellen (z. B. `alerts::store`).
     pub(crate) conn: Connection,
 }
 
