@@ -110,3 +110,12 @@ curl -c fy.cookies http://127.0.0.1:8080/api/v1/auth/login -H 'content-type: app
 curl -b fy.cookies -X POST http://127.0.0.1:8080/api/v1/scouts -H 'content-type: application/json' \
   -d '{"address": "server.example:7443", "fingerprint": "sha256:…", "tags": ["prod"]}'
 ```
+
+## Alarme
+
+Unter **Alarme** in der Web-UI stehen laufende Alarme, Regeln, Benachrichtigungen und der Verlauf. Laufende Alarme zeigen außerdem ein Banner in der Übersicht, eine Karte auf der Seite des Scouts und eine Zahl am Menüpunkt.
+
+- **Regeln:** Voreingestellt sind „Scout offline“ (5 Min. ohne Kontakt), „Zertifikat des Scouts geändert“, „Disk fast voll“ (über 90 %) sowie CPU und RAM über 90 % seit 10 Min. Eigene Regeln prüfen CPU, RAM, Swap, Disk (alle oder ein Mountpoint), Load je Kern, fehlenden Kontakt oder Abruffehler, wahlweise für alle Scouts, alle mit einem Tag oder einen einzelnen Scout. Eine Regel löst aus, wenn die Bedingung mindestens die eingestellte Dauer anhält, und gilt erst als behoben, wenn der Wert eine Weile deutlich unter der Schwelle liegt.
+- **Benachrichtigungen:** Webhook (JSON), [ntfy](https://ntfy.sh), Discord, Slack und Gotify. Die URL kommt aus dem jeweiligen Dienst (ntfy: Topic-URL, Discord/Slack: Webhook-URL, Gotify: Server-URL plus App-Token). „Testnachricht senden“ prüft die Einstellungen sofort. Gesendet wird beim Auslösen und beim Beheben; schlägt die Zustellung fehl, versucht es das Basecamp bis zu dreimal (nach 10 s, 1 Min. und 5 Min.). Wer das Basecamp ohne Internet betreibt, kann einen Webhook im eigenen Netz nutzen.
+- **Bestätigen** markiert einen Alarm als „in Arbeit“; Benachrichtigungen laufen trotzdem weiter.
+- Der Verlauf beendeter Alarme bleibt 90 Tage erhalten.

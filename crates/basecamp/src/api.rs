@@ -27,6 +27,7 @@ pub struct ApiState {
     pub poll_interval_secs: u32,
     pub scout_dir: PathBuf,
     pub auth: Auth,
+    pub alerts: Arc<crate::alerts::Alerts>,
 }
 
 type Shared = Arc<ApiState>;
@@ -44,6 +45,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/v1/scouts/{id}/poll", post(poll_now))
         .route("/api/v1/series", get(series))
         .route("/api/v1/auth/password", post(auth::change_password))
+        .merge(crate::alerts::api::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,

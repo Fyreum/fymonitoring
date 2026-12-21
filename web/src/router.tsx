@@ -3,7 +3,8 @@
 
 import { useMemo, useSyncExternalStore, type ComponentPropsWithoutRef } from "react";
 
-export type Route = { page: "overview" } | { page: "scout"; id: string } | { page: "notFound" };
+export type Route =
+  { page: "overview" } | { page: "scout"; id: string } | { page: "alerts" } | { page: "notFound" };
 
 const NAVIGATE_EVENT = "fy:navigate";
 
@@ -11,6 +12,7 @@ function parse(pathname: string): Route {
   if (pathname === "/" || pathname === "") return { page: "overview" };
   const scout = /^\/scouts\/([^/]+)\/?$/.exec(pathname);
   if (scout) return { page: "scout", id: decodeURIComponent(scout[1]) };
+  if (/^\/alerts\/?$/.test(pathname)) return { page: "alerts" };
   return { page: "notFound" };
 }
 
@@ -31,6 +33,7 @@ export function useRoute(): Route {
 export const paths = {
   overview: () => "/",
   scout: (id: string) => `/scouts/${encodeURIComponent(id)}`,
+  alerts: () => "/alerts",
 };
 
 /** Hängt `?demo` an, solange die UI im erzwungenen Demo-Modus läuft. */

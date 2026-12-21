@@ -1,3 +1,4 @@
+mod alerts;
 mod api;
 mod auth;
 mod client;
@@ -222,6 +223,11 @@ fn serve(config_path: &Path) -> Result<(), String> {
             pollers.start(id);
         }
         let users = db.read(|s| s.user_count()).await.map_err(|e| e.to_string())?;
+        let alerts = alerts::Alerts::new(
+            db.clone(),
+            Duration::from_secs(config.poll_interval_secs.into()),
+        )?;
+        tokio::spawn(alerts.clone().run());
 
         let state = Arc::new(ApiState {
             db: db.clone(),
@@ -230,6 +236,7 @@ fn serve(config_path: &Path) -> Result<(), String> {
             poll_interval_secs: config.poll_interval_secs,
             scout_dir: config.scout_dir(),
             auth,
+            alerts,
         });
         let app = api::router(state.clone())
             .merge(install::router(config.scout_dir()))

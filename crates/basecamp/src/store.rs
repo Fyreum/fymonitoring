@@ -16,7 +16,7 @@ use serde::Serialize;
 pub use rusqlite::Error;
 pub type Result<T> = std::result::Result<T, Error>;
 
-const SCHEMA_VERSION: i32 = 2;
+const SCHEMA_VERSION: i32 = 3;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE scouts (
@@ -99,7 +99,8 @@ CREATE INDEX sessions_by_user ON sessions (user_id);
 ";
 
 /// Schema-Schritte in Reihenfolge; Index + 1 = `user_version` danach.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [SCHEMA_V1, SCHEMA_V2];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] =
+    [SCHEMA_V1, SCHEMA_V2, crate::alerts::store::SCHEMA];
 
 /// SQLite speichert nur i64; Byte-Zähler passen praktisch immer hinein.
 fn i(v: u64) -> i64 {
@@ -201,7 +202,8 @@ pub struct DiskBucket {
 }
 
 pub struct Store {
-    conn: Connection,
+    /// Für Module mit eigenen Tabellen (z. B. `alerts::store`).
+    pub(crate) conn: Connection,
 }
 
 impl Store {

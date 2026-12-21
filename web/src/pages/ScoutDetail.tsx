@@ -13,6 +13,7 @@ import {
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type uPlot from "uplot";
 
+import { ScoutActiveAlerts, ScoutAlertHistory } from "../components/AlertParts";
 import { KpiTile } from "../components/KpiTile";
 import { RemoveScoutDialog, EditScoutDialog } from "../components/ScoutDialogs";
 import { TimeSeriesCard } from "../components/TimeSeriesCard";
@@ -238,6 +239,7 @@ function DetailView({
           onRetried={onChanged}
         />
       )}
+      <ScoutActiveAlerts scoutId={scout.id} nowMs={nowMs} demo={demo} />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <KpiTile
@@ -335,6 +337,7 @@ function DetailView({
         />
       </div>
 
+      <ScoutAlertHistory mode={mode} scoutId={scout.id} />
       <Details detail={detail} nowMs={nowMs} />
 
       <EditScoutDialog

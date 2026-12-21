@@ -166,6 +166,15 @@ Natives `<dialog>` (Fokusfalle, Escape). `surface`, 1 px `border`, Radius `card`
 - Befehle zum Kopieren: Mono 12 px auf `surface-sunken`, Radius 12, Kopier-Icon oben rechts (danach kurz ein Häkchen in `success-fg`).
 - Hinweise: Radius 12, 13 px; Info `surface-raised`, Warnung `warning` 12 %, Fehler `danger` 10 % mit `danger-fg`.
 
+### Alarme
+- **Schwere-Badge:** „Kritisch“ `danger`, „Warnung“ `warning`, jeweils als getöntes Badge mit Punkt. Behobene Alarme als `success`-Badge „Behoben“, andere Enden (z. B. „Regel geändert“) neutral.
+- **Alarm-Liste:** Zeile mit Icon-Kachel (36 px, Radius `tile`, getönt in der Schwere-Farbe; `OctagonAlert` bzw. `TriangleAlert`), darunter Scout · Bedingung + Badge, aktueller Wert und Spitze, Meta-Zeile in `fg-muted` (seit, Regel, bestätigt von). „Bestätigen“ als Secondary-Button rechts, bestätigte Alarme mit Häkchen-Badge und „Zurücknehmen“ als Ghost. Mobil rutscht der Button unter den Text.
+- **Banner (Übersicht):** volle Breite, getönt in der höchsten Schwere, Glocke links, „N aktive Alarme · M kritisch“ und die ersten Alarme in einer Zeile, Chevron rechts; die ganze Fläche verlinkt auf `/alerts`.
+- **Zähler an der Navigation:** rote (bei kritischen) bzw. gelbe Pille, 18 px hoch, 11 px / 600, Mono-Ziffern; in der Top-Bar rechts neben dem Label, in der Bottom-Bar oben rechts am Icon.
+- **Regel- und Kanalzeilen:** Schalter links (aktiv/aus), Name + Badges, Bedingung bzw. gekürzte URL in Mono darunter (mobil zweizeilig statt abgeschnitten), Bearbeiten/Test als Icon-Button rechts. Ausgeschaltete Einträge in `fg-muted`. Fehlgeschlagene Zustellung als Zeile in `danger-fg`.
+- **Verlauf:** Desktop als Tabelle (Alarm, Scout, Beginn, Dauer, Spitze, Ende), mobil als Karten; Filter als kompakte Auswahlfelder rechts im Kartenkopf.
+- **Auswahlfeld:** wie Textfeld, mit Chevron rechts (natives `<select>`); kompakte Variante 36 px als Pill. Mehrere Optionen nebeneinander (Geltungsbereich, Schwere) als Segment-Control.
+
 ### Leere Zustände und Laden
 Skeletons in `surface-raised` mit sanftem Pulsieren; leere Zustände mit kurzem Text + einer Aktion.
 
