@@ -19,7 +19,7 @@ use fy_protocol::{Build, PROTOCOL_VERSION};
 
 use crate::api::ApiState;
 use crate::auth::Auth;
-use crate::config::{Config, DEFAULT_CONFIG_PATH};
+use crate::config::Config;
 use crate::poller::Pollers;
 use crate::store::Db;
 
@@ -38,25 +38,29 @@ Verwendung:
   fybasecamp user passwd <name>   Neues Passwort setzen und alle Sitzungen des Kontos beenden
   fybasecamp user remove <name>   Konto löschen
   fybasecamp user list            Konten anzeigen
+  fybasecamp healthcheck          Prüfen, ob das laufende Basecamp antwortet (Exit-Code 0/1)
   fybasecamp version              Version anzeigen
 
 Passwörter werden im Terminal abgefragt oder, ohne Terminal, als erste Zeile von stdin gelesen.
 
 Optionen:
-  --config <pfad>   Konfigurationsdatei (Default: ./basecamp.toml, fehlt sie: Defaults)
+  --config <pfad>   Konfigurationsdatei. Ohne Angabe: $FYBASECAMP_CONFIG, sonst
+                    ./basecamp.toml, sonst /etc/fybasecamp/basecamp.toml; fehlt alles: Defaults
 ";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut positional: Vec<String> = Vec::new();
-    let mut config_path = PathBuf::from(DEFAULT_CONFIG_PATH);
+    let mut config_path: Option<PathBuf> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--config" => match args.next() {
-                Some(path) => config_path = path.into(),
+                Some(path) => config_path = Some(path.into()),
                 None => return usage_error("--config braucht einen Pfad"),
             },
-            _ if arg.starts_with("--config=") => config_path = arg["--config=".len()..].into(),
+            _ if arg.starts_with("--config=") => {
+                config_path = Some(arg["--config=".len()..].into());
+            }
             "-h" | "--help" => positional.insert(0, "help".to_owned()),
             "-V" | "--version" => positional.insert(0, "version".to_owned()),
             _ if arg.starts_with('-') => return usage_error(&format!("unbekannte Option: {arg}")),
@@ -73,9 +77,11 @@ fn main() -> ExitCode {
             return usage_error(&format!("unerwartetes Argument: {extra}"));
         }
     }
+    let config_path = config_path.unwrap_or_else(config::default_path);
     let result = match command {
         "serve" => serve(&config_path),
         "fingerprint" => fingerprint(&config_path),
+        "healthcheck" => healthcheck(&config_path),
         "user" => match users::parse(rest) {
             Ok(command) => users::run(&config_path, command),
             Err(message) => return usage_error(&message),
@@ -123,9 +129,73 @@ fn load(config_path: &Path) -> Result<(Config, fy_tls::Identity), String> {
 }
 
 fn fingerprint(config_path: &Path) -> Result<(), String> {
-    let (_, identity) = load(config_path)?;
+    let (config, identity) = load(config_path)?;
+    align_ownership(&config.data_dir);
     println!("{}", identity.fingerprint);
     Ok(())
+}
+
+/// Gehört das Datenverzeichnis dem Dienst-Benutzer, bekommen von root angelegte Dateien
+/// (Datenbank, Zertifikat, Schlüssel) denselben Besitzer – sonst könnte der Dienst sie nach
+/// `sudo fybasecamp user add …` nicht mehr schreiben. Ohne root-Rechte ändert sich nichts.
+pub fn align_ownership(data_dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(dir) = std::fs::metadata(data_dir) else {
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(data_dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_file() && (meta.uid() != dir.uid() || meta.gid() != dir.gid()) {
+                let _ = std::os::unix::fs::chown(entry.path(), Some(dir.uid()), Some(dir.gid()));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = data_dir;
+}
+
+/// Für Docker-`HEALTHCHECK` und Monitoring: fragt `GET /api/v1/auth/session` beim laufenden
+/// Basecamp ab. Kommt ohne HTTP-Client aus, damit das Image keine Shell und kein curl braucht.
+fn healthcheck(config_path: &Path) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream};
+
+    let config = Config::load(config_path)?;
+    let mut addr = config.listen;
+    if addr.ip().is_unspecified() {
+        addr.set_ip(match addr.ip() {
+            IpAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+            IpAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+        });
+    }
+    let timeout = Duration::from_secs(5);
+    let mut stream =
+        TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("{addr}: {e}"))?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    stream
+        .write_all(b"GET /api/v1/auth/session HTTP/1.0\r\nHost: localhost\r\n\r\n")
+        .map_err(|e| format!("{addr}: {e}"))?;
+    let mut head = [0u8; 12];
+    stream
+        .read_exact(&mut head)
+        .map_err(|e| format!("{addr}: {e}"))?;
+    // "HTTP/1.x 200"
+    if head.starts_with(b"HTTP/1.") && &head[9..12] == b"200" {
+        println!("ok");
+        Ok(())
+    } else {
+        Err(format!(
+            "{addr}: unerwartete Antwort {:?}",
+            String::from_utf8_lossy(&head)
+        ))
+    }
 }
 
 fn serve(config_path: &Path) -> Result<(), String> {
@@ -179,8 +249,9 @@ fn serve(config_path: &Path) -> Result<(), String> {
         }
         if !config.listen.ip().is_loopback() {
             log::warn(format_args!(
-                "Web-UI ist ohne HTTPS von außen erreichbar – Passwörter gingen unverschlüsselt \
-                 übers Netz. Einen Reverse-Proxy mit HTTPS vorschalten (siehe README)."
+                "Web-UI lauscht auf {} ohne HTTPS – von außen nur über einen Reverse-Proxy mit \
+                 HTTPS erreichbar machen, sonst gehen Passwörter unverschlüsselt übers Netz",
+                config.listen
             ));
         }
 

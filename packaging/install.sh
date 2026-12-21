@@ -90,6 +90,10 @@ else
     "$INSTALL_DIR/fyscout" trust "$TRUST"
 fi
 
+# Zertifikat jetzt erzeugen, vor chown und Dienststart: sonst erzeugen Dienst und
+# `fyscout fingerprint` es gleichzeitig, und der angezeigte Fingerprint wäre der falsche.
+FINGERPRINT="$("$INSTALL_DIR/fyscout" fingerprint)"
+
 chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR" "$DATA_DIR"
 
 echo "==> systemd-Unit"
@@ -100,4 +104,4 @@ systemctl restart fyscout
 
 echo
 echo "Scout läuft. Fingerprint zum Abgleich im Basecamp:"
-"$INSTALL_DIR/fyscout" fingerprint
+echo "$FINGERPRINT"

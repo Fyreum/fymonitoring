@@ -3,7 +3,25 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-pub const DEFAULT_CONFIG_PATH: &str = "basecamp.toml";
+/// Umgebungsvariable für den Pfad der Konfiguration (z. B. im Docker-Image).
+pub const CONFIG_ENV: &str = "FYBASECAMP_CONFIG";
+const LOCAL_CONFIG: &str = "basecamp.toml";
+/// Ort der Konfiguration nach `install-basecamp.sh`.
+const SYSTEM_CONFIG: &str = "/etc/fybasecamp/basecamp.toml";
+
+/// Konfiguration ohne `--config`: `$FYBASECAMP_CONFIG`, sonst `./basecamp.toml`, sonst
+/// `/etc/fybasecamp/basecamp.toml` – jeweils die erste, die existiert. So findet z. B.
+/// `fybasecamp user add` auf einem installierten Server dieselbe Datenbank wie der Dienst.
+pub fn default_path() -> PathBuf {
+    if let Some(path) = std::env::var_os(CONFIG_ENV).filter(|p| !p.is_empty()) {
+        return path.into();
+    }
+    [LOCAL_CONFIG, SYSTEM_CONFIG]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from(LOCAL_CONFIG))
+}
 
 /// Inhalt der Konfigurationsdatei. Fehlende Felder bekommen Defaults, unbekannte sind ein Fehler.
 #[derive(Debug, Clone, Deserialize)]
@@ -79,10 +97,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn packaged_config_parses() {
-        let text = include_str!("../../../packaging/basecamp.toml");
-        let config: Config = toml::from_str(text).unwrap();
-        config.validate().unwrap();
+    fn packaged_configs_parse() {
+        for text in [
+            include_str!("../../../packaging/basecamp.toml"),
+            include_str!("../../../packaging/basecamp.docker.toml"),
+        ] {
+            let config: Config = toml::from_str(text).unwrap();
+            config.validate().unwrap();
+        }
     }
 
     #[test]

@@ -122,7 +122,12 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
   - **Schutz:** Ändernde Anfragen nur von derselben Origin (`Sec-Fetch-Site`, sonst `Origin` gegen `Host`). Höchstens 10 Fehlversuche (Login, Einrichtungscode, aktuelles Passwort) je IP bzw. IPv6-/64 in 15 min, danach 429 mit `Retry-After`. Unbekannte Benutzernamen kosten dieselbe Zeit wie falsche Passwörter. Alle Antworten tragen `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `nosniff` und `Referrer-Policy: same-origin`.
   - Ohne Login erreichbar: `auth/session|login|setup|logout`, die Installer-Dateien und die statische Web-UI.
 - **HTTPS:** Das Basecamp spricht selbst nur HTTP und lauscht standardmäßig auf `127.0.0.1`. Für Zugriff von außen gehört ein Reverse-Proxy mit HTTPS davor (README); lauscht es auf einer anderen Adresse, warnt es beim Start. Eingebautes TLS (`rustls-acme`) und OIDC sind spätere Optionen.
-- **Auslieferung:** einzelnes Binary, später zusätzlich ein Docker-Image.
+- **Auslieferung:** als systemd-Dienst oder Docker-Image, beides aus demselben `Dockerfile`.
+  - **Release-Archiv** `fymonitoring-b<N>-linux-<arch>.tar.gz` (x86_64, aarch64): Basecamp, `install.sh` (`packaging/install-basecamp.sh`), Unit, Default-Config und die Scout-Binaries aller Architekturen. Installation ohne Internet; erneutes Ausführen aktualisiert, `--uninstall [--purge]` entfernt.
+  - **Layout:** `/opt/fybasecamp/{fybasecamp,scout/<target>/fyscout}` (root-eigen, Binary wird per Umbenennen ersetzt), Link `/usr/local/bin/fybasecamp`, `/etc/fybasecamp/basecamp.toml` (`0640 root:fybasecamp`, nur beim ersten Mal angelegt), `/var/lib/fybasecamp` als `StateDirectory`.
+  - **Unit** `packaging/fybasecamp.service`: Systembenutzer, `UMask=0077`, keine Capabilities, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp/Devices`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service ~@privileged ~@resources`.
+  - **Docker-Image** auf `distroless/static` als `nonroot`, Volume `/data`, Scout-Binaries unter `/usr/share/fybasecamp/scout`, `HEALTHCHECK` per `fybasecamp healthcheck` (eigener Mini-HTTP-Check, das Image hat weder Shell noch curl). `compose.yaml` als Beispiel.
+  - **CLI auf dem Server:** ohne `--config` gelten `$FYBASECAMP_CONFIG`, `./basecamp.toml`, `/etc/fybasecamp/basecamp.toml`. Von root angelegte Dateien im Datenverzeichnis (Datenbank, Zertifikat) bekommen dessen Besitzer, damit `sudo fybasecamp user add` den Dienst nicht aussperrt.
 
 ### Konfiguration
 `basecamp.toml` im Arbeitsverzeichnis oder `--config <pfad>`; fehlt die Datei, gelten die Defaults. Vorlage: `packaging/basecamp.toml` (`listen`, `data_dir`, `poll_interval_secs`, `retention_days`, `scout_dir`).
@@ -187,13 +192,13 @@ fymonitoring/
 │  ├─ scout/       # fyscout
 │  └─ basecamp/    # fybasecamp
 ├─ web/            # React-App (npm)
-├─ packaging/      # install.sh, systemd-Unit, Default-Configs
+├─ packaging/      # Installer, systemd-Units, Default-Configs für Scout und Basecamp
 ├─ scripts/        # Build-Hilfen
 ├─ docs/           # dieses Dokument
 └─ DESIGN.md       # Design-System der Web-UI
 ```
 
-Lokal baut `scripts/build-scout.sh` den Scout per Docker (Alpine) als statisches musl-Binary nach `dist/fyscout`. In CI später `cargo-zigbuild` für alle musl-Targets.
+`scripts/build-release.sh <N> [--image]` baut alles per Docker: Web-UI (node), dann mit `cargo-zigbuild` (gepinntes Image `ghcr.io/rust-cross/cargo-zigbuild`) den Scout für x86_64/aarch64/armv7 und das Basecamp für x86_64/aarch64 als statische musl-Binaries – auf der Build-Plattform, ohne QEMU. Ergebnis in `dist/b<N>/` samt `SHA256SUMS`; Cargo-Registry und `target/` liegen in BuildKit-Caches. Für schnelle Tests baut `scripts/build-scout.sh` nur den Scout für x86_64 (Alpine). Die CI soll später dasselbe Dockerfile verwenden.
 
 rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rustls 0.23.48 ist `ring` als „ohne Post-Quanten-Schlüsselaustausch“ markiert. Für Monitoring-Daten ist das vertretbar; ein späterer Wechsel auf `aws-lc-rs` ist nur eine Feature-Änderung und lohnt sich, sobald die CI ohnehin per zig/Alpine baut.
 
@@ -210,11 +215,13 @@ rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rus
 - [x] Installer-, systemd- und Config-Vorlagen
 - [x] Scout: Collector (`/proc`), SQLite-Puffer, HTTPS-Server mit mTLS, `trust`/`untrust`/`basecamps`/`fingerprint`
 - [x] Installer per Einzeiler vom Basecamp (getestet im Container mit Stubs für systemd)
-- [ ] Scout: Installer und systemd-Unit auf einem echten Server testen
+- [x] Scout und Basecamp: Installer und systemd-Units unter echtem systemd getestet (Debian-12-Container)
+- [ ] Installation auf einem echten Server (VM/Hardware) testen
 - [x] Basecamp: Zertifikat, Scout-Verwaltung mit Pinning, Poller, Speicher, REST-API, eingebettete Web-UI
 - [x] Web-UI an die echte API angebunden (Demo-Daten als Fallback)
 - [x] Basecamp: Login mit Konten, Sitzungen, Einrichtungscode und CLI (`fybasecamp user`)
-- [ ] Basecamp: Systemd-Unit/Docker-Image, Rollups für lange Zeiträume, eingebautes TLS
+- [x] Basecamp: systemd-Dienst mit Installer, Docker-Image, Release-Build für alle Architekturen
+- [ ] Basecamp: Rollups für lange Zeiträume, eingebautes TLS
 - [x] Web-UI: „Scout hinzufügen“-Dialog mit Install-Einzeiler und Verbindungsprüfung
 - [x] Web-UI: Scout-Detailseite (CPU, RAM/Swap, Load, Netz, Disks im Verlauf), Bearbeiten und Entfernen
 - [ ] CI: musl-Builds, Signieren, Releases mit Build-Nummern

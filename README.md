@@ -16,8 +16,9 @@ Leichtgewichtiges System-Monitoring: **Scouts** sammeln auf Servern CPU-, RAM-, 
 | `crates/scout` | `fyscout` – der Agent auf den Servern |
 | `crates/basecamp` | `fybasecamp` – Server mit Web-UI |
 | `web/` | Web-UI (React, Vite, Tailwind, uPlot) |
-| `packaging/` | Installer, systemd-Unit, Default-Configs für Scout und Basecamp |
+| `packaging/` | Installer, systemd-Units, Default-Configs für Scout und Basecamp |
 | `scripts/` | Build-Hilfen |
+| `Dockerfile`, `compose.yaml` | Release-Build für alle Architekturen und Basecamp-Image |
 
 ## Entwicklung
 
@@ -25,7 +26,8 @@ Leichtgewichtiges System-Monitoring: **Scouts** sammeln auf Servern CPU-, RAM-, 
 # Rust
 cargo test --workspace
 FY_BUILD=57 cargo run -p fyscout -- version     # Build-Nummer setzen (Default 0)
-scripts/build-scout.sh 57                       # statisches Linux-Binary nach dist/fyscout (braucht Docker)
+scripts/build-scout.sh 57                       # schnell: nur Scout x86_64 nach dist/fyscout (braucht Docker)
+scripts/build-release.sh 57 [--image]           # alles nach dist/b57/, optional Docker-Image (braucht Docker)
 
 # Web-UI
 cd web
@@ -39,9 +41,40 @@ cargo run -p fybasecamp -- fingerprint          # Fingerprint für `fyscout trus
 cargo run -p fybasecamp -- user add admin       # Konto für die Web-UI anlegen
 ```
 
+## Basecamp installieren
+
+`scripts/build-release.sh <build>` erzeugt in `dist/b<build>/` je Architektur (x86_64, aarch64) ein Archiv mit Basecamp, Installer, systemd-Unit, Konfiguration und den Scout-Binaries für alle unterstützten Server. Die Installation braucht kein Internet.
+
+### Als systemd-Dienst
+
+```sh
+scp dist/b57/fymonitoring-b57-linux-x86_64.tar.gz server:
+ssh server
+tar xzf fymonitoring-b57-linux-x86_64.tar.gz
+sudo ./fymonitoring-b57-linux-x86_64/install.sh
+```
+
+Der Installer legt den Benutzer `fybasecamp` an, installiert nach `/opt/fybasecamp` (Programm und Scout-Binaries, Link `/usr/local/bin/fybasecamp`), `/etc/fybasecamp/basecamp.toml` (nur beim ersten Mal) und `/var/lib/fybasecamp` (Daten), startet den Dienst und zeigt Adresse, Fingerprint und den Einrichtungscode für das erste Konto. Erneut ausführen aktualisiert das Basecamp; Konfiguration und Daten bleiben. `install.sh --uninstall` entfernt den Dienst, `--uninstall --purge` zusätzlich Konfiguration und Daten.
+
+```sh
+systemctl status fybasecamp
+journalctl -u fybasecamp -f
+sudo fybasecamp user add admin    # findet /etc/fybasecamp/basecamp.toml selbst
+```
+
+### Mit Docker
+
+```sh
+docker compose up -d --build                          # oder: scripts/build-release.sh 57 --image
+docker compose logs basecamp | grep Einrichtungscode
+docker compose exec basecamp fybasecamp user add admin
+```
+
+Das Image (distroless, läuft als `nonroot`) enthält die Scout-Binaries, hält die Daten im Volume `/data` und prüft sich selbst per `fybasecamp healthcheck`. Eigene Einstellungen: eine Konfiguration nach `/etc/fybasecamp/basecamp.toml` mounten (Vorlage `packaging/basecamp.docker.toml`). Bei einem Bind-Mount statt Volume muss das Verzeichnis dem Benutzer 65532 gehören.
+
 ## Anmelden
 
-Beim ersten Aufruf zeigt die Web-UI die Einrichtung des ersten Kontos. Sie verlangt einen Einrichtungscode, den das Basecamp beim Start ins Log schreibt (`journalctl -u fybasecamp | grep Einrichtungscode`). Alternativ das Konto auf dem Server anlegen:
+Beim ersten Aufruf zeigt die Web-UI die Einrichtung des ersten Kontos. Sie verlangt einen Einrichtungscode, den das Basecamp beim Start ins Log schreibt – der Installer zeigt ihn direkt an, sonst `journalctl -u fybasecamp | grep Einrichtungscode` bzw. `docker compose logs`. Alternativ das Konto auf dem Server anlegen:
 
 ```sh
 fybasecamp user add <name>      # Passwort wird abgefragt
@@ -49,6 +82,10 @@ fybasecamp user passwd <name>   # neues Passwort, beendet alle Sitzungen des Kon
 fybasecamp user list
 fybasecamp user remove <name>
 ```
+
+Ohne `--config` sucht `fybasecamp` die Konfiguration in `$FYBASECAMP_CONFIG`, `./basecamp.toml` und `/etc/fybasecamp/basecamp.toml`. Als root angelegte Dateien übergibt es dem Besitzer des Datenverzeichnisses.
+
+### Zugriff von außen
 
 Das Basecamp spricht selbst kein HTTPS und lauscht standardmäßig nur auf `127.0.0.1:8080`. Für Zugriff von außen einen Reverse-Proxy mit HTTPS davorsetzen, z. B. Caddy (holt das Zertifikat selbst):
 
@@ -62,7 +99,7 @@ Der Proxy muss `X-Forwarded-Proto` setzen (Caddy und Traefik tun das von sich au
 
 ## Scout einrichten
 
-1. Scout-Binary im Basecamp hinterlegen, z. B. `data/scout/x86_64-unknown-linux-musl/fyscout` (gebaut mit `scripts/build-scout.sh`).
+1. Die Scout-Binaries bringen Release-Archiv und Docker-Image mit. Nur in der Entwicklung selbst ablegen, z. B. `data/scout/x86_64-unknown-linux-musl/fyscout` (gebaut mit `scripts/build-scout.sh`).
 2. In der Web-UI **Scout hinzufügen** öffnen, die Adresse eintragen, unter der Server das Basecamp erreichen, und den angezeigten Befehl auf dem Server als root ausführen. Port 7443 muss vom Basecamp aus erreichbar sein.
 3. Im selben Dialog die Adresse des Servers eintragen. Der Dialog zeigt den ersten Kontakt samt Fingerprint zum Abgleich mit der Ausgabe des Installers.
 

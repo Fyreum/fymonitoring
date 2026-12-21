@@ -1,0 +1,22 @@
+# FyMonitoring Basecamp mit Docker Compose:
+#   docker compose up -d --build
+#   docker compose logs basecamp | grep Einrichtungscode
+#   docker compose exec basecamp fybasecamp user add admin
+#
+# Die Web-UI ist nur lokal erreichbar (127.0.0.1:8080). Für Zugriff von außen einen
+# Reverse-Proxy mit HTTPS davorsetzen (README).
+services:
+  basecamp:
+    build:
+      context: .
+      args:
+        FY_BUILD: ${FY_BUILD:-0}
+    image: fymonitoring/basecamp:${FY_BUILD:-latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - basecamp-data:/data
+
+volumes:
+  basecamp-data:

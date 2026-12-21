@@ -1,0 +1,10 @@
+# Nur das, was der Build braucht – vor allem nicht target/ (mehrere GB) und node_modules/.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!packaging/
+!web/
+web/node_modules/
+web/dist/
+web/*.tsbuildinfo

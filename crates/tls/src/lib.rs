@@ -5,8 +5,10 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use fy_protocol::Fingerprint;
 use rustls::crypto::CryptoProvider;
@@ -17,6 +19,8 @@ pub use rustls;
 
 const CERT_FILE: &str = "cert.pem";
 const KEY_FILE: &str = "key.pem";
+/// So lange wartet ein Prozess, der die Erzeugung verloren hat, auf das Zertifikat.
+const CREATE_WAIT: Duration = Duration::from_secs(10);
 
 pub struct Identity {
     pub cert: CertificateDer<'static>,
@@ -49,14 +53,7 @@ pub fn load_or_create(dir: &Path, name: &str) -> io::Result<Identity> {
     let key_path = dir.join(KEY_FILE);
 
     if !cert_path.exists() || !key_path.exists() {
-        let generated =
-            rcgen::generate_simple_self_signed(vec![name.to_owned()]).map_err(io::Error::other)?;
-        write_atomic(
-            &key_path,
-            generated.signing_key.serialize_pem().as_bytes(),
-            true,
-        )?;
-        write_atomic(&cert_path, generated.cert.pem().as_bytes(), false)?;
+        create(dir, name, &cert_path, &key_path)?;
     }
 
     let cert = CertificateDer::from_pem_file(&cert_path).map_err(|e| pem_error(&cert_path, e))?;
@@ -75,9 +72,78 @@ fn pem_error(path: &Path, e: rustls::pki_types::pem::Error) -> io::Error {
     )
 }
 
-/// Schreibt erst in eine temporäre Datei und benennt dann um – nie halb geschriebene Schlüssel.
+/// Erzeugt Schlüssel und Zertifikat genau einmal, auch wenn mehrere Prozesse gleichzeitig
+/// starten (z. B. der Dienst und `fyscout fingerprint` direkt nach der Installation). Sonst
+/// könnten Schlüssel und Zertifikat aus verschiedenen Prozessen stammen und TLS wäre dauerhaft
+/// kaputt. Wer `key.pem` als Erster anlegt, schreibt das Paar – ein Hardlink schlägt fehl, wenn
+/// es die Datei schon gibt; die anderen warten auf das Zertifikat des Gewinners.
+fn create(dir: &Path, name: &str, cert_path: &Path, key_path: &Path) -> io::Result<()> {
+    if key_path.exists() {
+        // Ein anderer Prozess schreibt gerade das Zertifikat – oder ist dabei abgebrochen.
+        if wait_for(cert_path) {
+            return Ok(());
+        }
+        match fs::remove_file(key_path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    let generated =
+        rcgen::generate_simple_self_signed(vec![name.to_owned()]).map_err(io::Error::other)?;
+    let tmp_key = temp_path(dir, KEY_FILE);
+    write_synced(
+        &tmp_key,
+        generated.signing_key.serialize_pem().as_bytes(),
+        true,
+    )?;
+    let claimed = fs::hard_link(&tmp_key, key_path);
+    let _ = fs::remove_file(&tmp_key);
+    match claimed {
+        Ok(()) => write_atomic(cert_path, generated.cert.pem().as_bytes(), false),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            if wait_for(cert_path) {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("{} erscheint nicht", cert_path.display()),
+                ))
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn wait_for(path: &Path) -> bool {
+    let end = Instant::now() + CREATE_WAIT;
+    while Instant::now() < end {
+        if path.exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    path.exists()
+}
+
+/// Eindeutig je Prozess und Aufruf, damit sich gleichzeitige Schreiber nicht in die Quere kommen.
+fn temp_path(dir: &Path, file: &str) -> std::path::PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(".{file}.{}.{n}.tmp", std::process::id()))
+}
+
+/// Schreibt erst in eine temporäre Datei und benennt dann um – nie halb geschriebene Dateien.
 fn write_atomic(path: &Path, contents: &[u8], private: bool) -> io::Result<()> {
-    let tmp: PathBuf = path.with_extension("tmp");
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let file = path.file_name().and_then(|f| f.to_str()).unwrap_or("file");
+    let tmp = temp_path(dir, file);
+    write_synced(&tmp, contents, private)?;
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
+}
+
+fn write_synced(path: &Path, contents: &[u8], private: bool) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -87,11 +153,9 @@ fn write_atomic(path: &Path, contents: &[u8], private: bool) -> io::Result<()> {
     }
     #[cfg(not(unix))]
     let _ = private;
-    let mut file = options.open(&tmp)?;
+    let mut file = options.open(path)?;
     file.write_all(contents)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, path)
+    file.sync_all()
 }
 
 #[cfg(test)]
@@ -105,7 +169,62 @@ mod tests {
         let second = load_or_create(dir.path(), "test").unwrap();
         assert_eq!(first.fingerprint, second.fingerprint);
         assert_eq!(first.fingerprint, fingerprint_of(&second.cert));
-        assert!(!dir.path().join("key.tmp").exists());
+        assert_no_temp_files(dir.path());
+    }
+
+    fn assert_no_temp_files(dir: &Path) {
+        let leftovers: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    /// Mehrere gleichzeitige Aufrufe müssen dasselbe, zusammenpassende Paar liefern.
+    #[test]
+    fn concurrent_creation_yields_one_matching_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_owned();
+        let barrier = Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let (path, barrier) = (path.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    load_or_create(&path, "test").unwrap().fingerprint
+                })
+            })
+            .collect();
+        let fingerprints: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        assert!(fingerprints.iter().all(|f| *f == fingerprints[0]));
+
+        let identity = load_or_create(dir.path(), "test").unwrap();
+        assert_eq!(identity.fingerprint, fingerprints[0]);
+        let certified = rustls::sign::CertifiedKey::from_der(
+            vec![identity.cert],
+            identity.key,
+            &crypto_provider(),
+        )
+        .unwrap();
+        certified
+            .keys_match()
+            .expect("Schlüssel passt zum Zertifikat");
+        assert_no_temp_files(dir.path());
+    }
+
+    #[test]
+    fn missing_key_creates_new_pair() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = load_or_create(dir.path(), "test").unwrap();
+        fs::remove_file(dir.path().join(KEY_FILE)).unwrap();
+        let second = load_or_create(dir.path(), "test").unwrap();
+        assert_ne!(first.fingerprint, second.fingerprint, "neues Paar");
+        let certified =
+            rustls::sign::CertifiedKey::from_der(vec![second.cert], second.key, &crypto_provider())
+                .unwrap();
+        certified.keys_match().unwrap();
     }
 
     #[cfg(unix)]

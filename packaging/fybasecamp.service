@@ -1,0 +1,53 @@
+[Unit]
+Description=FyMonitoring Basecamp
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fybasecamp
+Group=fybasecamp
+ExecStart=/opt/fybasecamp/fybasecamp serve --config /etc/fybasecamp/basecamp.toml
+Restart=on-failure
+RestartSec=5
+# Beim Beenden schließt das Basecamp offene Verbindungen sauber; danach hart.
+TimeoutStopSec=20
+
+# /var/lib/fybasecamp (data_dir) legt systemd an und übergibt es dem Dienst-Benutzer.
+StateDirectory=fybasecamp
+StateDirectoryMode=0750
+# Datenbank, Schlüssel und Zertifikat nur für den Dienst lesbar.
+UMask=0077
+
+# Hardening: Das Basecamp braucht nur sein Datenverzeichnis, TCP und keine Rechte.
+NoNewPrivileges=true
+CapabilityBoundingSet=
+# Für einen Port unter 1024 stattdessen:
+# CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# AmbientCapabilities=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

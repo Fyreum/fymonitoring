@@ -38,7 +38,14 @@ pub fn run(config_path: &Path, command: Command) -> Result<(), String> {
     std::fs::create_dir_all(&config.data_dir)
         .map_err(|e| format!("{}: {e}", config.data_dir.display()))?;
     let db_path = config.db_path();
-    let mut store = Store::open(&db_path).map_err(|e| format!("{}: {e}", db_path.display()))?;
+    let store = Store::open(&db_path).map_err(|e| format!("{}: {e}", db_path.display()))?;
+    let result = execute(store, command);
+    // Erst nach dem Schließen: SQLite räumt dabei -wal/-shm auf.
+    crate::align_ownership(&config.data_dir);
+    result
+}
+
+fn execute(mut store: Store, command: Command) -> Result<(), String> {
     let db_err = |e: rusqlite::Error| e.to_string();
 
     match command {

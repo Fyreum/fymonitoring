@@ -1,0 +1,16 @@
+# FyMonitoring Basecamp – Konfiguration im Docker-Image
+#
+# Eigene Werte: diese Datei nach /etc/fybasecamp/basecamp.toml mounten.
+
+# Im Container auf allen Adressen; nach außen nur über den veröffentlichten
+# Port, z. B. `-p 127.0.0.1:8080:8080` hinter einem Reverse-Proxy mit HTTPS.
+listen = "0.0.0.0:8080"
+
+# Volume für Datenbank, Zertifikat und Schlüssel.
+data_dir = "/data"
+
+poll_interval_secs = 10
+retention_days = 30
+
+# Im Image enthaltene Scout-Binaries für alle unterstützten Architekturen.
+scout_dir = "/usr/share/fybasecamp/scout"
