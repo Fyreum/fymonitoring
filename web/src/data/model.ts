@@ -2,6 +2,33 @@
 // Befüllt aus der Basecamp-API (api.ts) oder, ohne Basecamp, aus den Demo-Daten (mock.ts).
 
 export type Scope = "update" | "read_only";
+/** Warum ein verfügbares Update nicht eingespielt werden kann (siehe UpdateInfo). */
+export type UpdateBlocker = "read_only" | "disabled" | "no_key" | "key_mismatch";
+/** running: Übertragung · sent: installiert, Scout startet neu · done · failed */
+export type UpdateState = "running" | "sent" | "done" | "failed";
+
+/** Update-Stand eines Scouts, vom Basecamp berechnet. */
+export interface UpdateInfo {
+  /** Neuerer Build für das Target des Scouts, den das Basecamp verteilen kann */
+  availableBuild: number | null;
+  blocker: UpdateBlocker | null;
+  /** Letztes Update */
+  state: UpdateState | null;
+  targetBuild: number | null;
+  error: string | null;
+  changedMs: number | null;
+  /** Build, den der Scout nach wiederholten Abstürzen zurückgerollt hat */
+  failedBuild: number | null;
+}
+
+/** Übertragung oder Neustart gerade im Gang? Hängengebliebene Zustände zählen nach 10 Min. nicht. */
+export function updateInProgress(update: UpdateInfo, nowMs: number): boolean {
+  return (
+    (update.state === "running" || update.state === "sent") &&
+    update.changedMs != null &&
+    nowMs - update.changedMs < 10 * 60_000
+  );
+}
 export type ScoutStatus = "online" | "warning" | "critical" | "offline";
 export type Level = "ok" | "warning" | "critical";
 
@@ -24,6 +51,7 @@ export interface Scout {
   /** null, solange der Scout noch nie erreicht wurde */
   build: number | null;
   scope: Scope;
+  update: UpdateInfo;
   tags: string[];
   /** Letzter erfolgreicher Abruf durch das Basecamp; null = noch nie erreicht */
   lastSeenMs: number | null;

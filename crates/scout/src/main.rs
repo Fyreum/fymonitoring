@@ -3,6 +3,7 @@ mod config;
 mod log;
 mod server;
 mod store;
+mod update;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -34,6 +35,8 @@ Verwendung:
   fyscout basecamps                         Vertraute Basecamps anzeigen
   fyscout fingerprint                       Eigenen Zertifikats-Fingerprint anzeigen
   fyscout version                           Version anzeigen
+  fyscout preflight                         Vor dem Start (systemd): nach einem Update die
+                                            Startversuche zählen, bei Abstürzen zurückrollen
 
 Optionen:
   --config <pfad>   Konfigurationsdatei (Default: /etc/fyscout/config.toml)
@@ -85,9 +88,15 @@ fn main() -> ExitCode {
         "basecamps" => list_basecamps(&args),
         "fingerprint" => fingerprint(&args),
         "version" => {
+            // Die erste Zeile prüft auch ein laufender Scout vor dem Update (`update.rs`).
             println!("fyscout {BUILD} (protocol {PROTOCOL_VERSION}, {TARGET})");
+            match update::public_key() {
+                Some(key) => println!("Updates: signiert mit {key}"),
+                None => println!("Updates: keine (ohne Schlüssel gebaut)"),
+            }
             Ok(())
         }
+        "preflight" => preflight(),
         "help" => {
             print!("{USAGE}");
             Ok(())
@@ -232,6 +241,29 @@ fn fingerprint(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// `ExecStartPre` der systemd-Unit; läuft als `fyscout.prev preflight`, also mit dem Build vor
+/// dem letzten Update. Scheitert nie, damit der Start nicht daran hängt.
+fn preflight() -> Result<(), String> {
+    let result = update::Paths::of_current_exe().and_then(|paths| update::preflight(&paths));
+    match result {
+        Ok(update::Preflight::Idle) => {}
+        Ok(update::Preflight::Attempt { build, attempt }) => log::info(format_args!(
+            "Update auf {build}: Startversuch {attempt} von {}",
+            update::MAX_START_ATTEMPTS
+        )),
+        Ok(update::Preflight::RolledBack { build }) => log::error(format_args!(
+            "Update auf {build} ist {}-mal nicht hochgekommen – vorheriger Build wiederhergestellt",
+            update::MAX_START_ATTEMPTS
+        )),
+        Ok(update::Preflight::NoPrevious { build }) => log::error(format_args!(
+            "Update auf {build} ist {}-mal nicht hochgekommen, aber fyscout.prev fehlt",
+            update::MAX_START_ATTEMPTS
+        )),
+        Err(e) => log::error(format_args!("preflight: {e}")),
+    }
+    Ok(())
+}
+
 fn run(args: &Args) -> Result<(), String> {
     if !cfg!(target_os = "linux") {
         return Err("fyscout run wird bisher nur unter Linux unterstützt".into());
@@ -251,7 +283,13 @@ fn run(args: &Args) -> Result<(), String> {
         sample_interval_secs: config.sample_interval_secs,
         retention_hours: config.retention_hours,
         allow_updates: config.allow_updates,
+        updater: update::Updater::new(),
     });
+    if state.updater.key.is_none() && config.allow_updates {
+        log::info(format_args!(
+            "ohne Update-Schlüssel gebaut – Remote-Updates sind nicht möglich"
+        ));
+    }
 
     // Ein Thread genügt: Last ist gering, und jeder weitere Worker kostet Speicher.
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -275,10 +313,17 @@ fn run(args: &Args) -> Result<(), String> {
         }
 
         let app = server::router(state.clone());
+        let restart = state.updater.restart.clone();
         tokio::select! {
             _ = server::serve(listener, tls, app) => {}
             _ = sample_loop(&state, Duration::from_secs(config.sample_interval_secs.into())) => {}
             _ = cleanup_loop(&state, config.retention_ms()) => {}
+            // Endet nie; bestätigt nach einer Weile ein frisch eingespieltes Update.
+            _ = async {
+                state.updater.confirm_when_healthy().await;
+                std::future::pending::<()>().await
+            } => {}
+            _ = restart.notified() => log::info(format_args!("beende für das Update, systemd startet neu")),
             _ = server::shutdown_signal() => log::info(format_args!("beende")),
         }
         Ok(())

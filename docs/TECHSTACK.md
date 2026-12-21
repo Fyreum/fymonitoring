@@ -14,8 +14,8 @@ FyMonitoring besteht aus zwei Teilen:
 | Web-UI | React + TypeScript + Vite, Tailwind CSS v4, Lucide-Icons, uPlot für Zeitreihen; später TanStack Query/Router/Table |
 | Protokoll | HTTPS mit mTLS und Zertifikats-Pinning, JSON, Pull + Ack |
 | Versionierung | Ganzzahlige Build-Nummer je Komponente + separate Protokollversion |
-| Updates | Ed25519-signierte Scout-Binaries, vom Basecamp verteilt |
-| Repo | Cargo-Workspace (`crates/`) + npm-Projekt (`web/`), gemeinsame Crates `fy-protocol` und `fy-tls` |
+| Updates | Ed25519-signierte Scout-Binaries (`fy-sign`/`fysign`), vom Basecamp verteilt, Rollback per systemd |
+| Repo | Cargo-Workspace (`crates/`) + npm-Projekt (`web/`), gemeinsame Crates `fy-protocol`, `fy-tls` und `fy-sign` |
 
 ## Warum Rust für beide Teile
 
@@ -72,14 +72,15 @@ DELETE FROM samples
 `/etc/fyscout/config.toml` (siehe `packaging/config.toml`): Listen-Adresse, Intervall, `retention_hours`, `allow_updates` (globaler Schalter — überstimmt jeden Pairing-Scope).
 
 ### Betrieb
-systemd-Unit (`packaging/fyscout.service`): eigener Systembenutzer, `MemoryMax=32M` als Obergrenze, `Restart=always`, Hardening (`ProtectSystem=strict`, `NoNewPrivileges`, …).
+systemd-Unit (`packaging/fyscout.service`): eigener Systembenutzer, `MemoryMax=32M` als Obergrenze, `Restart=always`, Hardening (`ProtectSystem=strict`, `NoNewPrivileges`, …). `/opt/fyscout` bleibt für den Dienst beschreibbar (Remote-Updates), `ExecStartPre` rollt nach misslungenen Updates zurück (siehe [Updates](#updates)).
 
 ### API (Basecamp → Scout)
 ```
 GET  /v1/info                         → ScoutInfo (id, hostname, build, protocol, scope, …)
 GET  /v1/samples?after=<seq>&limit=N  → SamplesPage
 POST /v1/ack   {"seq": N}             → Cursor des aufrufenden Basecamps setzen
-POST /v1/update                       → signiertes Binary (nur mit Scope "update")
+POST /v1/update                       → signiertes Binary (nur mit Scope "update"), Header
+                                        x-fy-build, x-fy-target, x-fy-signature → {"build"}; dann Neustart
 ```
 Die Typen stehen in `crates/protocol`.
 
@@ -100,7 +101,7 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
 - Der Scope (`read_only` / `update`) wird **auf dem Scout** durchgesetzt — ein kompromittiertes Basecamp kann sich nicht selbst hochstufen.
 - Weitere Basecamps: `fyscout trust <fp> [--readonly]`, entfernen mit `fyscout untrust <fp>`.
 - Ist das Basecamp vom Server aus nicht erreichbar, kann `--base-url` auch auf eine andere Quelle zeigen (später GitHub Releases), die dieselben Pfade anbietet.
-- Solange das Basecamp nur per HTTP erreichbar ist, warnt der Dialog: Installer und Binary könnten unterwegs verändert werden. Abhilfe schaffen TLS am Basecamp und die geplante Signaturprüfung der Binaries.
+- Solange das Basecamp nur per HTTP erreichbar ist, warnt der Dialog: Installer und Binary könnten unterwegs verändert werden. Abhilfe schafft TLS am Basecamp; die Signatur prüft bisher nur der Scout bei Remote-Updates, noch nicht der Installer.
 
 **Annahme:** Da das Basecamp abfragt, braucht jeder Server einen erreichbaren Port (Default 7443). Falls das nicht überall geht, kann das Protokoll um einen Reverse-Modus (Scout baut die Verbindung auf) erweitert werden.
 
@@ -121,7 +122,7 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
 - **Zeitreihen:** Die API mittelt serverseitig in Fenster fester Breite (`step`), ausgerichtet an Vielfachen von `step`, damit sich Punkte beim Nachladen nicht verschieben. Alle Scouts teilen dieselbe Zeitachse; leere Fenster sind `null` (Lücke im Chart).
   - **Quelle:** Fenster unter einer Minute kommen aus den Rohwerten. Ab einer Minute wird `step` auf eine glatte Breite aufgerundet (1, 2, 3, 4, 5, 6, 10, 20, 30 min; 1, 2, 3, 4, 6, 8, 12 h; ganze Tage) und aus der gröbsten Stufe gelesen, deren Zeilen glatt hineinpassen – so umfasst jedes Fenster gleich viele Rollup-Zeilen. Reicht die Aufbewahrung der Stufe nicht bis `from` zurück, die nächstgröbere. Bei ~600 Punkten: 6 Std → Rohwerte, 24 Std → 3 min aus `1m`, 7 Tage → 20 min aus `10m`, 30/90 Tage → 2/4 h aus `1h`, 1 Jahr → 1 Tag aus `1h`. Für den Client transparent: Er nimmt `t` aus der Antwort.
 - **Web-Server:** axum liefert die REST-API unter `/api/v1` und die per `rust-embed` eingebettete Web-UI (`web/dist`, SPA-Fallback auf `index.html`). Fehlt der Web-Build beim Kompilieren, zeigt `/` einen Hinweis statt der UI.
-- **Installer-Dateien** (ohne Login abrufbar, enthalten keine Geheimnisse): `/install.sh`, `/scout/config.toml` und `/scout/fyscout.service` sind einkompiliert, `/scout/<target>/fyscout` kommt aus `scout_dir` (Default `data_dir/scout`), damit Scout-Builds ohne neues Basecamp ausgetauscht werden können. Nur die drei bekannten Targets werden ausgeliefert.
+- **Installer-Dateien** (ohne Login abrufbar, enthalten keine Geheimnisse): `/install.sh`, `/scout/config.toml` und `/scout/fyscout.service` sind einkompiliert, `/scout/<target>/fyscout` und die Signatur `/scout/<target>/fyscout.sig` kommen aus `scout_dir` (Default `data_dir/scout`), damit Scout-Builds ohne neues Basecamp ausgetauscht werden können. Nur die drei bekannten Targets werden ausgeliefert.
 - **Login** (`crates/basecamp/src/auth.rs`): Konten in der Tabelle `users`, Passwörter als argon2id (Standardparameter, ~19 MiB; höchstens zwei Berechnungen parallel). Alle Konten sind gleichberechtigt.
   - **Sitzungen:** 32 Zufallsbytes als Cookie `fy_session` (`HttpOnly`, `SameSite=Strict`; `Secure` mit eingebautem HTTPS immer, sonst sobald ein Proxy `X-Forwarded-Proto: https` setzt). Die Datenbank kennt nur den SHA-256 des Tokens. Ablauf nach 30 Tagen ohne Aktivität, die Verlängerung wird höchstens stündlich geschrieben. Passwortwechsel beendet alle anderen Sitzungen des Kontos.
   - **Sitzungsliste:** Jede Sitzung hat zusätzlich eine zufällige, nicht geheime `id` (8 Bytes hex), über die die Web-UI sie anzeigt und beendet; der Token-Hash verlässt die Datenbank nie. Gespeichert werden außerdem User-Agent (höchstens 512 Bytes) und IP beim Anmelden – hinter einem Proxy auf demselben Host (Verbindung von Loopback) der letzte Eintrag von `X-Forwarded-For`. Beides dient nur der Anzeige.
@@ -145,7 +146,7 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
   - **CLI auf dem Server:** ohne `--config` gelten `$FYBASECAMP_CONFIG`, `./basecamp.toml`, `/etc/fybasecamp/basecamp.toml`. Von root angelegte Dateien im Datenverzeichnis (Datenbank, Zertifikat) bekommen dessen Besitzer, damit `sudo fybasecamp user add` den Dienst nicht aussperrt.
 
 ### Konfiguration
-`basecamp.toml` im Arbeitsverzeichnis oder `--config <pfad>`; fehlt die Datei, gelten die Defaults. Vorlage: `packaging/basecamp.toml` (`listen`, `data_dir`, `poll_interval_secs`, `retention_days`, `retention_minute_days`, `retention_hour_days`, `scout_dir`, `tls_cert`/`tls_key` oder `tls_self_signed`). `retention_days` galt früher für alle Messwerte und gilt jetzt für die Rohwerte; ältere Konfigurationen bleiben gültig.
+`basecamp.toml` im Arbeitsverzeichnis oder `--config <pfad>`; fehlt die Datei, gelten die Defaults. Vorlage: `packaging/basecamp.toml` (`listen`, `data_dir`, `poll_interval_secs`, `retention_days`, `retention_minute_days`, `retention_hour_days`, `scout_dir`, `tls_cert`/`tls_key` oder `tls_self_signed`, `auto_update_scouts`). `retention_days` galt früher für alle Messwerte und gilt jetzt für die Rohwerte; ältere Konfigurationen bleiben gültig.
 
 ### REST-API (Web-UI → Basecamp)
 ```
@@ -161,7 +162,8 @@ GET    /api/v1/users                 → [{"name", "created_ms", "password_chang
 POST   /api/v1/users                 {"name", "password", "current"} → 201; 403 eigenes Passwort falsch, 409 Name vergeben
 DELETE /api/v1/users/{name}          → 204; 409 für das eigene oder letzte Konto
 POST   /api/v1/users/{name}/password {"password", "current"} → 204; beendet alle Sitzungen des Kontos; 400 für das eigene
-GET    /api/v1/basecamp              → Build, Protokoll, Fingerprint, Abfragetakt, verfügbare Scout-Targets
+GET    /api/v1/basecamp              → Build, Protokoll, Fingerprint, Abfragetakt, verfügbare Scout-Targets,
+                                       signierte Scout-Builds (scout_releases, latest_scout_build), auto_update_scouts
 GET    /api/v1/basecamp/config       → Werte aus basecamp.toml (Pfad, listen, data_dir, scout_dir, Abfragetakt, Aufbewahrung), Datenbankgröße, bekannte Targets
 GET    /api/v1/scouts                → alle Scouts mit letztem Messwert und Disks
 POST   /api/v1/scouts                {"address", "fingerprint"?, "name"?, "tags"?} → 201 / 409
@@ -169,11 +171,13 @@ GET    /api/v1/scouts/{id}
 PATCH  /api/v1/scouts/{id}           {"address"?, "name"?, "tags"?, "fingerprint"?}  (name/fingerprint: null setzt zurück)
 DELETE /api/v1/scouts/{id}           → Scout samt Messwerten löschen
 POST   /api/v1/scouts/{id}/poll      → sofort abfragen statt die Wartezeit nach Fehlern abzuwarten (202)
+POST   /api/v1/scouts/{id}/update    → neuesten signierten Build einspielen; antwortet mit dem Scout, sobald er
+                                       installiert hat (dann Neustart); 409 nicht möglich/läuft schon, 502 Scout lehnt ab
 GET    /api/v1/series?from&to&step&scout
        → {"t": [s…], "step_ms", "source", "scouts": {"<id>": {"cpu", "mem", "swap", "load1", "net_rx", "net_tx",
           "disks"?, "cpu_max"?, "mem_max"?}}}
 ```
-Alle Endpunkte außer den ersten vier verlangen eine Sitzung (sonst 401). Zeiten in Unix-Millisekunden (`t` in Sekunden, wie uPlot es erwartet). Ohne `step` wählt der Server ~600 Punkte. `disks` (Belegung je Mountpoint in %) sowie `cpu_max`/`mem_max` (Höchstwerte je Fenster) kommen nur mit, wenn `scout` gesetzt ist — die Übersicht braucht sie nicht. `source` nennt die Quelle (`raw`, `1m`, `10m`, `1h`), `step_ms` die tatsächliche Fensterbreite. Fehler kommen als `{"error": "…"}`.
+Jeder Scout trägt `update`: `available_build` (neuerer Build für sein Target), `blocker` (`read_only`, `disabled`, `no_key`, `key_mismatch`), Stand des letzten Updates (`state` = `running` | `sent` | `done` | `failed`, `target_build`, `error`, `changed_ms`) und `failed_build` (vom Scout zurückgerollt). Alle Endpunkte außer den ersten vier verlangen eine Sitzung (sonst 401). Zeiten in Unix-Millisekunden (`t` in Sekunden, wie uPlot es erwartet). Ohne `step` wählt der Server ~600 Punkte. `disks` (Belegung je Mountpoint in %) sowie `cpu_max`/`mem_max` (Höchstwerte je Fenster) kommen nur mit, wenn `scout` gesetzt ist — die Übersicht braucht sie nicht. `source` nennt die Quelle (`raw`, `1m`, `10m`, `1h`), `step_ms` die tatsächliche Fensterbreite. Fehler kommen als `{"error": "…"}`.
 
 ## Web-UI
 
@@ -198,13 +202,24 @@ Alle Endpunkte außer den ersten vier verlangen eine Sitzung (sonst 401). Zeiten
 ## Updates
 
 **Scout (vom Basecamp verteilt):**
-1. Jedes Basecamp-Release enthält die passenden Scout-Binaries (`x86_64`, `aarch64`, `armv7`, jeweils musl) samt Ed25519-Signatur.
-2. Meldet ein Scout eine niedrigere Build-Nummer und hat das Basecamp den Scope `update`, sendet es das Binary per `POST /v1/update`.
-3. Der Scout prüft die Signatur gegen den einkompilierten Public Key und lehnt Downgrades ab.
-4. Er schreibt `fyscout.new`, benennt atomar um, behält `fyscout.prev` und beendet sich; systemd startet ihn neu.
-5. Stürzt der neue Build wiederholt ab, stellt ein `ExecStartPre`-Schritt `fyscout.prev` wieder her.
 
-Durch die Signatur kann selbst ein kompromittiertes Basecamp nur offizielle Builds verteilen.
+1. **Signatur:** Ed25519 über `ring`, Crate `fy-sign` (Bibliothek für Scout und Basecamp, Werkzeug `fysign`). Signiert wird nicht das Binary allein, sondern eine Nachricht, die es an Target und Build bindet:
+   ```
+   fymonitoring/scout-update/v1
+   target=x86_64-unknown-linux-musl
+   build=57
+   sha256=<64 Hex-Zeichen über das Binary>
+   ```
+   Eine Signatur lässt sich so weder für ein anderes Target noch für eine andere (z. B. ältere) Build-Nummer verwenden.
+2. **Schlüssel:** `fysign keygen release.key` legt die Schlüsseldatei an (Zeilen `public-key:` und `secret-key:`, Base64; `*.key` steht in `.gitignore`). Der Public Key wird beim Bauen über `FY_UPDATE_PUBKEY` in den Scout einkompiliert (`build.rs`, `fysign pubkey`). Scouts ohne Schlüssel (lokale Builds) lehnen jedes Update mit einer klaren Meldung ab, `fyscout version` zeigt den Schlüssel. Ein neuer Schlüssel heißt: Scouts einmal mit dem Installer neu installieren.
+3. **Release-Build:** `FY_SIGNING_KEY=release.key scripts/build-release.sh 57`. Das Skript liest den Public Key aus der Datei und übergibt ihn als Build-Arg (damit ein anderer Schlüssel den Build-Cache ungültig macht), die Datei selbst nur als BuildKit-Secret. Nach jedem Scout-Build schreibt `fysign sign` die Signatur `scout/<target>/fyscout.sig` (TOML: `format`, `target`, `build`, `size`, `sha256`, `key`, `signature`). Ohne Schlüssel: Warnung und Scouts ohne Remote-Updates.
+4. **Basecamp:** liest die Signaturen in `scout_dir` (erneut, sobald sich Dateien ändern; ungültige landen mit Grund im Log) und kennt so den neuesten Build je Target. Je Scout prüft es, ob ein neuerer Build existiert und was dagegen spricht: Scope `read_only`, `allow_updates = false`, Scout ohne Schlüssel oder mit anderem Schlüssel. `POST /api/v1/scouts/{id}/update` vergleicht Binary und Signatur und sendet es an `POST /v1/update` (Header `x-fy-build`, `x-fy-target`, `x-fy-signature`, nur mit gepinntem Zertifikat, höchstens vier Scouts gleichzeitig). Der Stand (`running` → `sent` → `done` / `failed`) steht in der Datenbank; Verbindungsfehler während des Neustarts gelten nicht als Abruffehler.
+5. **Automatisch** (`auto_update_scouts = true`, Default aus): Der Poller spielt nach einem erfolgreichen Abruf den neueren Build ein. Einen zurückgerollten Build versucht er nie erneut, nach anderen Fehlern frühestens nach einer Stunde. Von Hand geht es jederzeit.
+6. **Scout (`POST /v1/update`):** nur mit Scope `update` und `allow_updates = true`. Vor dem ersten Byte des Bodys: Target muss passen, Build muss größer sein als der laufende (kein Downgrade, keine Wiederholung), `Content-Length` höchstens 32 MiB, kein weiteres Update gleichzeitig und keines, solange das letzte noch nicht bestätigt ist. Der Body wird stückweise nach `fyscout.new` geschrieben und dabei gehasht (nie ganz im RAM), dann prüft der Scout die Signatur gegen seinen Public Key und ob `fyscout.new version` genau diesen Build meldet (fängt z. B. falsche Architekturen ab).
+7. **Austausch:** `fyscout` wird als `fyscout.prev` verlinkt, `fyscout.pending` vermerkt Build und Startversuche, dann wird `fyscout.new` atomar in `fyscout` umbenannt – es gibt keinen Moment ohne Binary. Der Scout antwortet und beendet sich, systemd startet den neuen Build (`Restart=always`).
+8. **Rollback:** `ExecStartPre=-/opt/fyscout/fyscout.prev preflight` läuft vor jedem Start – bewusst mit dem *vorherigen* Build, der nachweislich lief, denn ein kaputter neuer Build könnte sich nicht selbst zurückrollen. Er zählt die Startversuche in `fyscout.pending`; scheitert der neue Build dreimal, benennt er `fyscout.prev` zurück in `fyscout` und vermerkt den Build in `fyscout.failed`. Läuft der neue Build 60 s, löscht er `fyscout.pending` – das Update ist bestätigt. Einen zurückgerollten Build meldet der Scout in `GET /v1/info` (`failed_update`), bis ein mindestens so neuer läuft; das Basecamp zeigt „zurückgerollt“.
+
+Durch die Signatur kann selbst ein kompromittiertes Basecamp nur offizielle Builds verteilen – und keine älteren als die laufenden. Pfad und Header von `POST /v1/update` bleiben über Protokollversionen hinweg gleich, damit sich auch veraltete Scouts aktualisieren lassen.
 
 **Basecamp:** prüft GitHub Releases auf eine höhere Build-Nummer und zeigt einen Hinweis; Update per `docker pull` oder Austausch des Binaries.
 
@@ -215,6 +230,7 @@ fymonitoring/
 ├─ crates/
 │  ├─ protocol/    # fy-protocol: gemeinsame Typen, Build, PROTOCOL_VERSION
 │  ├─ tls/         # fy-tls: Zertifikat erzeugen/laden, Fingerprint, rustls-Provider
+│  ├─ sign/        # fy-sign: Ed25519-Signaturen für Scout-Updates, Werkzeug fysign
 │  ├─ scout/       # fyscout
 │  └─ basecamp/    # fybasecamp
 ├─ web/            # React-App (npm)
@@ -224,12 +240,12 @@ fymonitoring/
 └─ DESIGN.md       # Design-System der Web-UI
 ```
 
-`scripts/build-release.sh <N> [--image]` baut alles per Docker: Web-UI (node), dann mit `cargo-zigbuild` (gepinntes Image `ghcr.io/rust-cross/cargo-zigbuild`) den Scout für x86_64/aarch64/armv7 und das Basecamp für x86_64/aarch64 als statische musl-Binaries – auf der Build-Plattform, ohne QEMU. Ergebnis in `dist/b<N>/` samt `SHA256SUMS`; Cargo-Registry und `target/` liegen in BuildKit-Caches. Für schnelle Tests baut `scripts/build-scout.sh` nur den Scout für x86_64 (Alpine).
+`[FY_SIGNING_KEY=<datei>] scripts/build-release.sh <N> [--image]` baut alles per Docker: Web-UI (node), dann mit `cargo-zigbuild` (gepinntes Image `ghcr.io/rust-cross/cargo-zigbuild`) den Scout für x86_64/aarch64/armv7 und das Basecamp für x86_64/aarch64 als statische musl-Binaries – auf der Build-Plattform, ohne QEMU. Ergebnis in `dist/b<N>/` samt `SHA256SUMS` und – mit Schlüssel – den Signaturen der Scouts; Cargo-Registry und `target/` liegen in BuildKit-Caches. Für schnelle Tests baut `scripts/build-scout.sh` nur den Scout für x86_64 (Alpine).
 
 **CI** (`.github/workflows/ci.yml`, GitHub Actions):
 - Bei Push und Pull Request: `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace` (Rust stable, Cache über `Swatinem/rust-cache`) sowie in `web/` `npm ci`, Prettier-Prüfung, `tsc -b` und `npm run build`.
 - Bei einem Tag `b<N>` (z. B. `b57`) oder manuell („Run workflow“ mit Build-Nummer): nach erfolgreichen Prüfungen dasselbe `Dockerfile` wie `scripts/build-release.sh` (Stufe `artifacts`, `FY_BUILD=<N>`), danach ein GitHub-Release `b<N>` mit den Archiven und `SHA256SUMS`. Das Basecamp-Image geht per buildx für `linux/amd64` und `linux/arm64` nach `ghcr.io/<owner>/fymonitoring-basecamp:b<N>` und `:latest` (beim manuellen Start abschaltbar); die Rust-Stufe läuft dabei nur einmal auf der Build-Plattform.
-- Ist das Repository-Secret `FY_SIGNING_KEY` gesetzt, wird es als BuildKit-Secret `FY_SIGNING_KEY` an beide Builds gereicht (für die Signatur der Scout-Binaries); ohne Secret läuft der Build wie bisher.
+- Ist das Repository-Secret `FY_SIGNING_KEY` gesetzt (Inhalt der Schlüsseldatei von `fysign keygen`), läuft der Build wie `FY_SIGNING_KEY=… scripts/build-release.sh`: Public Key als Build-Arg `FY_UPDATE_PUBKEY`, Schlüssel als BuildKit-Secret `fy_signing_key`. Ohne Secret entstehen Scouts ohne Remote-Updates.
 
 rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rustls 0.23.48 ist `ring` als „ohne Post-Quanten-Schlüsselaustausch“ markiert. Für Monitoring-Daten ist das vertretbar; ein späterer Wechsel auf `aws-lc-rs` ist nur eine Feature-Änderung und lohnt sich, sobald die CI ohnehin per zig/Alpine baut.
 

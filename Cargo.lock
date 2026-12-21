@@ -352,6 +352,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "fy-sign"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "fy-protocol",
+ "ring",
+ "serde",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "fy-tls"
 version = "0.0.0"
 dependencies = [
@@ -369,6 +381,7 @@ dependencies = [
  "argon2",
  "axum",
  "fy-protocol",
+ "fy-sign",
  "fy-tls",
  "http-body-util",
  "hyper",
@@ -391,7 +404,9 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "fy-protocol",
+ "fy-sign",
  "fy-tls",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "ring",

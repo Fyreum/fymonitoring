@@ -43,7 +43,7 @@ pub struct Config {
     /// Wie lange Stunden-Rollups aufbewahrt werden; mindestens so lange wie Minuten-Rollups.
     pub retention_hour_days: u32,
     /// Scout-Binaries für den Installer als `<scout_dir>/<target>/fyscout`.
-    /// Default: `<data_dir>/scout`.
+    /// Default: `<data_dir>/scout`. Neben jedem Binary liegt dessen Signatur `fyscout.sig`.
     pub scout_dir: Option<PathBuf>,
     /// HTTPS direkt im Basecamp: Zertifikatskette als PEM (Server-Zertifikat zuerst, z. B.
     /// certbots `fullchain.pem`). Nur zusammen mit `tls_key`.
@@ -53,6 +53,9 @@ pub struct Config {
     /// HTTPS mit einem selbstsignierten Zertifikat, das beim ersten Start in `data_dir`
     /// entsteht. Für das LAN; Browser warnen, bis man dem Zertifikat vertraut.
     pub tls_self_signed: bool,
+    /// Scouts automatisch auf den neuesten Build aus `scout_dir` aktualisieren, sobald sie mit
+    /// älterem Build abgefragt werden (nur mit Scope `update`). Default: aus, Updates per Web-UI.
+    pub auto_update_scouts: bool,
 }
 
 /// Woher das Zertifikat für eingebautes HTTPS kommt.
@@ -75,6 +78,7 @@ impl Default for Config {
             tls_cert: None,
             tls_key: None,
             tls_self_signed: false,
+            auto_update_scouts: false,
         }
     }
 }
@@ -170,6 +174,7 @@ mod tests {
         ] {
             let config: Config = toml::from_str(text).unwrap();
             config.validate().unwrap();
+            assert!(!config.auto_update_scouts, "Auto-Update ist Opt-in");
         }
     }
 
@@ -231,6 +236,15 @@ mod tests {
         );
         assert!(parse("tls_self_signed = \"ja\"").is_err());
         assert!(parse("tls = true").is_err());
+    }
+
+    #[test]
+    fn older_configs_still_parse() {
+        // Konfigurationen von vor den Remote-Updates kennen auto_update_scouts nicht.
+        let config: Config = toml::from_str("poll_interval_secs = 5").unwrap();
+        assert!(!config.auto_update_scouts);
+        let config: Config = toml::from_str("auto_update_scouts = true").unwrap();
+        assert!(config.auto_update_scouts);
     }
 
     #[test]

@@ -7,8 +7,12 @@ Wants=network-online.target
 Type=simple
 User=fyscout
 Group=fyscout
+# Nach einem Remote-Update: zählt die Startversuche des neuen Builds und stellt nach drei
+# gescheiterten Starts fyscout.prev wieder her. Läuft bewusst mit dem vorherigen Build
+# (fyscout.prev), der nachweislich lief; ohne Update gibt es ihn nicht ("-": kein Fehler).
+ExecStartPre=-/opt/fyscout/fyscout.prev preflight
 ExecStart=/opt/fyscout/fyscout run --config /etc/fyscout/config.toml
-# TODO: ExecStartPre-Schritt, der nach wiederholten Abstürzen fyscout.prev wiederherstellt.
+# Auch nach einem Update beendet sich der Scout und wird hier neu gestartet.
 Restart=always
 RestartSec=5
 
@@ -16,7 +20,7 @@ RestartSec=5
 MemoryMax=32M
 TasksMax=16
 
-# Hardening. /opt/fyscout bleibt beschreibbar, damit Self-Updates möglich sind.
+# Hardening. /opt/fyscout bleibt beschreibbar, damit Remote-Updates das Binary tauschen können.
 NoNewPrivileges=true
 ProtectSystem=strict
 # read-only statt true: statvfs auf /home muss möglich bleiben, sonst fehlt die Partition.

@@ -4,9 +4,10 @@
 # - Tag `b<N>` (z. B. `b57`) oder manuell mit Build-Nummer: Release-Build über das Dockerfile
 #   (wie scripts/build-release.sh), GitHub-Release mit Archiven und SHA256SUMS, Multi-Arch-Image
 #   nach ghcr.io.
-# - Repository-Secret FY_SIGNING_KEY (optional): wird als BuildKit-Secret `FY_SIGNING_KEY`
-#   an den Release-Build gereicht (Signatur der Scout-Binaries). Ohne Secret läuft der Build
-#   unverändert.
+# - Repository-Secret FY_SIGNING_KEY (optional): Inhalt der Schlüsseldatei von
+#   `fysign keygen`. Geht wie bei scripts/build-release.sh als BuildKit-Secret `fy_signing_key`
+#   in den Build, der Public Key als Build-Arg FY_UPDATE_PUBKEY (wird in die Scouts
+#   einkompiliert). Ohne Secret entstehen Scouts ohne Remote-Updates.
 name: CI
 
 on:
@@ -107,18 +108,23 @@ jobs:
         run: |
           if [ -n "$FY_SIGNING_KEY" ]; then
             umask 077
-            printf '%s' "$FY_SIGNING_KEY" > "$RUNNER_TEMP/fy-signing-key"
-            echo "SECRET_ARGS=--secret id=FY_SIGNING_KEY,src=$RUNNER_TEMP/fy-signing-key" >> "$GITHUB_ENV"
-            echo "Scout-Binaries werden signiert."
+            printf '%s\n' "$FY_SIGNING_KEY" > "$RUNNER_TEMP/fy-signing-key"
+            pubkey="$(sed -n 's/^public-key:[[:space:]]*//p' "$RUNNER_TEMP/fy-signing-key" | tr -d '\r')"
+            if [ -z "$pubkey" ]; then
+              echo "::error::FY_SIGNING_KEY ist keine Schlüsseldatei von fysign (Zeile public-key fehlt)"
+              exit 1
+            fi
+            echo "SECRET_ARGS=--build-arg FY_UPDATE_PUBKEY=$pubkey --secret id=fy_signing_key,src=$RUNNER_TEMP/fy-signing-key" >> "$GITHUB_ENV"
+            echo "Scout-Binaries werden signiert (Public Key $pubkey)."
           else
             echo "SECRET_ARGS=" >> "$GITHUB_ENV"
-            echo "::warning::Kein Secret FY_SIGNING_KEY – Scout-Binaries bleiben unsigniert."
+            echo "::warning::Kein Secret FY_SIGNING_KEY – Scouts ohne Remote-Updates."
           fi
 
       # Wie scripts/build-release.sh: Stufe "artifacts" nach dist/b<N>
       - name: Release-Artefakte bauen
         run: |
-          # shellcheck disable=SC2086 # SECRET_ARGS ist bewusst unquotiert (leer oder zwei Wörter)
+          # shellcheck disable=SC2086 # SECRET_ARGS ist bewusst unquotiert (leer oder vier Wörter)
           docker buildx build --target artifacts --build-arg FY_BUILD="$BUILD" $SECRET_ARGS \
             --output "type=local,dest=dist/b$BUILD" .
           ls -lR "dist/b$BUILD"

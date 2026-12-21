@@ -5,8 +5,8 @@
 //! ```
 //!
 //! Skript, Unit und Default-Config sind einkompiliert. Die Scout-Binaries liegen im
-//! Scout-Verzeichnis (`<scout_dir>/<target>/fyscout`), damit sie ohne neues Basecamp-Release
-//! ausgetauscht werden können.
+//! Scout-Verzeichnis (`<scout_dir>/<target>/fyscout`, daneben die Signatur `fyscout.sig`),
+//! damit sie ohne neues Basecamp-Release ausgetauscht werden können.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -45,6 +45,7 @@ pub fn router(scout_dir: PathBuf) -> Router {
             get(|| async { text(SCOUT_UNIT, "text/plain") }),
         )
         .route("/scout/{target}/fyscout", get(binary))
+        .route("/scout/{target}/fyscout.sig", get(signature))
         .with_state(Arc::new(scout_dir))
 }
 
@@ -67,15 +68,33 @@ async fn binary(
     State(scout_dir): State<Arc<PathBuf>>,
     UrlPath(target): UrlPath<String>,
 ) -> Response {
+    scout_file(&scout_dir, &target, "fyscout", "application/octet-stream").await
+}
+
+/// Signatur des Scout-Binaries (`fysign`), u. a. für Remote-Updates.
+async fn signature(
+    State(scout_dir): State<Arc<PathBuf>>,
+    UrlPath(target): UrlPath<String>,
+) -> Response {
+    scout_file(
+        &scout_dir,
+        &target,
+        "fyscout.sig",
+        "text/plain; charset=utf-8",
+    )
+    .await
+}
+
+async fn scout_file(scout_dir: &Path, target: &str, name: &str, mime: &'static str) -> Response {
     // Nur bekannte Targets: der Pfad stammt aus der URL.
-    if !SCOUT_TARGETS.contains(&target.as_str()) {
+    if !SCOUT_TARGETS.contains(&target) {
         return (StatusCode::NOT_FOUND, "unbekanntes Target\n").into_response();
     }
-    let path = binary_path(&scout_dir, &target);
+    let path = scout_dir.join(target).join(name);
     match tokio::fs::read(&path).await {
         Ok(bytes) => (
             [
-                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CONTENT_TYPE, mime),
                 (header::CACHE_CONTROL, "no-cache"),
             ],
             bytes,
@@ -83,16 +102,12 @@ async fn binary(
             .into_response(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
             StatusCode::NOT_FOUND,
-            format!("Im Basecamp ist kein Scout für {target} hinterlegt.\n"),
+            format!("Im Basecamp ist kein {name} für {target} hinterlegt.\n"),
         )
             .into_response(),
         Err(e) => {
             log::error(format_args!("{}: {e}", path.display()));
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Scout-Binary nicht lesbar\n",
-            )
-                .into_response()
+            (StatusCode::INTERNAL_SERVER_ERROR, "Datei nicht lesbar\n").into_response()
         }
     }
 }

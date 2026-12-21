@@ -16,7 +16,7 @@ use serde::Serialize;
 pub use rusqlite::Error;
 pub type Result<T> = std::result::Result<T, Error>;
 
-const SCHEMA_VERSION: i32 = 4;
+const SCHEMA_VERSION: i32 = 5;
 
 const SCHEMA_V1: &str = "
 CREATE TABLE scouts (
@@ -230,8 +230,31 @@ UPDATE sessions SET id = lower(hex(randomblob(8)));
 CREATE UNIQUE INDEX sessions_by_id ON sessions (id);
 ";
 
+/// Remote-Updates: was der Scout dazu meldet und wie das letzte Update verlief.
+const SCHEMA_V5: &str = "
+-- Vom Scout gemeldet: Public Key für Updates (NULL = Build ohne Schlüssel) und der zuletzt
+-- zurückgerollte Build.
+ALTER TABLE scouts ADD COLUMN update_key TEXT;
+ALTER TABLE scouts ADD COLUMN failed_update INTEGER;
+-- Letztes Update: running (Übertragung) → sent (installiert, Neustart) → done | failed
+ALTER TABLE scouts ADD COLUMN update_state TEXT;
+ALTER TABLE scouts ADD COLUMN update_build INTEGER;
+ALTER TABLE scouts ADD COLUMN update_error TEXT;
+ALTER TABLE scouts ADD COLUMN update_ms INTEGER;
+";
+
 /// Schema-Schritte in Reihenfolge; Index + 1 = `user_version` danach.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] =
+    [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5];
+
+/// So lange gilt ein Update als laufend; danach darf ein neues beginnen (z. B. nach einem
+/// Neustart des Basecamps mitten in der Übertragung).
+const UPDATE_RUNNING_STALE_MS: i64 = 10 * 60_000;
+/// Meldet sich der Scout so lange nach dem Senden nicht mit dem neuen Build, gilt das Update
+/// als gescheitert.
+const UPDATE_SENT_TIMEOUT_MS: i64 = 5 * 60_000;
+/// So lange nach dem Senden sind Verbindungsfehler der erwartete Neustart, kein Abruffehler.
+pub const UPDATE_RESTART_GRACE_MS: i64 = 2 * 60_000;
 
 /// SQLite speichert nur i64; Byte-Zähler passen praktisch immer hinein.
 fn i(v: u64) -> i64 {
@@ -269,8 +292,64 @@ pub struct ScoutView {
     pub last_contact_ms: Option<i64>,
     pub last_sample_ms: Option<i64>,
     pub last_error: Option<String>,
+    /// Public Key, gegen den der Scout Updates prüft; `None` = Build ohne Schlüssel.
+    pub update_key: Option<String>,
+    pub update: UpdateView,
     pub latest: Option<LatestSample>,
     pub disks: Vec<DiskView>,
+}
+
+/// Update-Stand eines Scouts. `available_build` und `blocker` ergänzt die API aus den
+/// Scout-Binaries im Scout-Verzeichnis (`updates.rs`), der Rest kommt aus der Datenbank.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct UpdateView {
+    /// Neuerer Build für das Target dieses Scouts, den das Basecamp verteilen kann.
+    pub available_build: Option<u32>,
+    /// Warum das Update nicht möglich ist: `read_only`, `disabled`, `no_key`, `key_mismatch`.
+    pub blocker: Option<&'static str>,
+    /// Letztes Update: `running`, `sent`, `done` oder `failed`.
+    pub state: Option<String>,
+    pub target_build: Option<u32>,
+    pub error: Option<String>,
+    pub changed_ms: Option<i64>,
+    /// Vom Scout gemeldet: Build, der nach Abstürzen zurückgerollt wurde.
+    pub failed_build: Option<u32>,
+}
+
+/// Neuer Update-Stand nach einem Abruf, falls sich etwas ändert.
+fn settle_update(
+    state: Option<&str>,
+    target: Option<u32>,
+    sent_ms: Option<i64>,
+    info: &ScoutInfo,
+    now_ms: i64,
+) -> Option<(&'static str, Option<String>)> {
+    if state != Some("sent") {
+        return None;
+    }
+    let target = target?;
+    if info.build.0 >= target {
+        Some(("done", None))
+    } else if info.failed_update.is_some_and(|b| b.0 == target) {
+        Some((
+            "failed",
+            Some(format!(
+                "b{target} ist auf dem Scout wiederholt abgestürzt und wurde zurückgerollt; \
+                 es läuft weiter {}",
+                info.build
+            )),
+        ))
+    } else if now_ms - sent_ms.unwrap_or(now_ms) > UPDATE_SENT_TIMEOUT_MS {
+        Some((
+            "failed",
+            Some(format!(
+                "Scout meldet nach dem Update weiterhin {} statt b{target}",
+                info.build
+            )),
+        ))
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -452,7 +531,8 @@ impl Store {
                 "SELECT id, address, fingerprint, display_name, tags, added_ms, scout_uid,
                         hostname, reported_name, build, protocol, target, scope,
                         updates_enabled, sample_interval_secs, last_contact_ms,
-                        last_sample_ms, last_error
+                        last_sample_ms, last_error, update_key, failed_update, update_state,
+                        update_build, update_error, update_ms
                  FROM scouts WHERE id = ?1",
             )?
             .query_row([id], scout_from_row)
@@ -533,22 +613,45 @@ impl Store {
         now_ms: i64,
     ) -> Result<Option<u64>> {
         let tx = self.conn.transaction()?;
-        let Some(previous_uid) = tx
-            .query_row("SELECT scout_uid FROM scouts WHERE id = ?1", [id], |r| {
-                r.get::<_, Option<String>>(0)
-            })
+        let Some((previous_uid, update_state, update_build, update_ms)) = tx
+            .query_row(
+                "SELECT scout_uid, update_state, update_build, update_ms FROM scouts WHERE id = ?1",
+                [id],
+                |r| {
+                    Ok((
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, Option<u32>>(2)?,
+                        r.get::<_, Option<i64>>(3)?,
+                    ))
+                },
+            )
             .optional()?
         else {
             return Ok(None);
         };
         let reinstalled = previous_uid.is_some_and(|uid| uid != info.id);
+        if let Some((state, error)) = settle_update(
+            update_state.as_deref(),
+            update_build,
+            update_ms,
+            info,
+            now_ms,
+        ) {
+            tx.execute(
+                "UPDATE scouts SET update_state = ?2, update_error = ?3, update_ms = ?4
+                 WHERE id = ?1",
+                params![id, state, error, now_ms],
+            )?;
+        }
         tx.execute(
             "UPDATE scouts SET
                 fingerprint = COALESCE(fingerprint, ?2), scout_uid = ?3, hostname = ?4,
                 reported_name = ?5, build = ?6, protocol = ?7, target = ?8, scope = ?9,
                 updates_enabled = ?10, sample_interval_secs = ?11, last_contact_ms = ?12,
                 last_error = NULL,
-                last_seq = CASE WHEN ?13 THEN 0 ELSE last_seq END
+                last_seq = CASE WHEN ?13 THEN 0 ELSE last_seq END,
+                update_key = ?14, failed_update = ?15
              WHERE id = ?1",
             params![
                 id,
@@ -564,6 +667,8 @@ impl Store {
                 info.sample_interval_secs,
                 now_ms,
                 reinstalled,
+                info.update_key,
+                info.failed_update.map(|b| b.0),
             ],
         )?;
         let last_seq: i64 =
@@ -641,6 +746,47 @@ impl Store {
             })?;
         tx.commit()?;
         Ok(u(last_seq))
+    }
+
+    /// Beginnt ein Update auf `build`; `false`, wenn schon eines läuft (oder der Scout fehlt).
+    pub fn begin_update(&self, id: i64, build: u32, now_ms: i64) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE scouts SET update_state = 'running', update_build = ?2, update_error = NULL,
+                    update_ms = ?3
+             WHERE id = ?1 AND (update_state IS NOT 'running' OR update_ms < ?4)",
+            params![id, build, now_ms, now_ms - UPDATE_RUNNING_STALE_MS],
+        )? > 0)
+    }
+
+    /// Ergebnis der Übertragung: `Ok` = Scout hat installiert und startet neu.
+    pub fn finish_update(
+        &self,
+        id: i64,
+        result: std::result::Result<(), &str>,
+        now_ms: i64,
+    ) -> Result<()> {
+        let (state, error) = match result {
+            Ok(()) => ("sent", None),
+            Err(e) => ("failed", Some(e)),
+        };
+        self.conn.execute(
+            "UPDATE scouts SET update_state = ?2, update_error = ?3, update_ms = ?4 WHERE id = ?1",
+            params![id, state, error, now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// Wurde gerade ein Update installiert? Dann ist der Scout kurz weg (Neustart).
+    pub fn restarting_for_update(&self, id: i64, now_ms: i64) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM scouts WHERE id = ?1 AND update_state = 'sent' AND update_ms > ?2",
+                params![id, now_ms - UPDATE_RESTART_GRACE_MS],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
     }
 
     pub fn record_error(&self, id: i64, message: &str) -> Result<()> {
@@ -1116,6 +1262,16 @@ fn scout_from_row(r: &Row<'_>) -> rusqlite::Result<ScoutView> {
         last_contact_ms: r.get(15)?,
         last_sample_ms: r.get(16)?,
         last_error: r.get(17)?,
+        update_key: r.get(18)?,
+        update: UpdateView {
+            available_build: None,
+            blocker: None,
+            failed_build: r.get(19)?,
+            state: r.get(20)?,
+            target_build: r.get(21)?,
+            error: r.get(22)?,
+            changed_ms: r.get(23)?,
+        },
         latest: None,
         disks: Vec::new(),
     })
@@ -1224,6 +1380,8 @@ mod tests {
             updates_enabled: true,
             sample_interval_secs: 10,
             retention_hours: 24,
+            update_key: None,
+            failed_update: None,
         }
     }
 
@@ -1428,6 +1586,85 @@ mod tests {
         assert_eq!(
             hours.iter().map(|b| (b.index, b.cpu)).collect::<Vec<_>>(),
             [(0, 20.0), (2, 50.0)]
+        );
+    }
+
+    #[test]
+    fn update_lifecycle() {
+        let (_d, mut store) = store();
+        let id = store.add_scout("a:1", None, None, &[], 0).unwrap();
+        store.record_info(id, &info("u"), fp(1), 0).unwrap();
+
+        assert!(store.begin_update(id, 4, 1_000).unwrap());
+        assert!(!store.begin_update(id, 4, 2_000).unwrap(), "läuft schon");
+        assert!(
+            store
+                .begin_update(id, 4, 1_000 + UPDATE_RUNNING_STALE_MS + 1)
+                .unwrap(),
+            "hängengeblieben"
+        );
+        store.finish_update(id, Ok(()), 5_000).unwrap();
+        assert!(store.restarting_for_update(id, 6_000).unwrap());
+        assert!(
+            !store
+                .restarting_for_update(id, 5_000 + UPDATE_RESTART_GRACE_MS)
+                .unwrap()
+        );
+
+        // Scout noch alt (Abruf vor dem Neustart): bleibt „sent“.
+        store.record_info(id, &info("u"), fp(1), 6_000).unwrap();
+        assert_eq!(
+            store.scout(id).unwrap().unwrap().update.state.as_deref(),
+            Some("sent")
+        );
+
+        let mut new = info("u");
+        new.build = Build(4);
+        new.update_key = Some("key".into());
+        store.record_info(id, &new, fp(1), 20_000).unwrap();
+        let view = store.scout(id).unwrap().unwrap();
+        assert_eq!(
+            (
+                view.update.state.as_deref(),
+                view.update.target_build,
+                view.update.changed_ms
+            ),
+            (Some("done"), Some(4), Some(20_000))
+        );
+        assert_eq!(view.update_key.as_deref(), Some("key"));
+        assert_eq!(view.build, Some(4));
+
+        assert!(store.begin_update(id, 5, 30_000).unwrap());
+        store.finish_update(id, Err("kaputt"), 31_000).unwrap();
+        let update = store.scout(id).unwrap().unwrap().update;
+        assert_eq!(
+            (update.state.as_deref(), update.error.as_deref()),
+            (Some("failed"), Some("kaputt"))
+        );
+    }
+
+    #[test]
+    fn rollback_and_timeout_fail_sent_updates() {
+        let sent = Some("sent");
+        let mut i = info("u");
+        assert_eq!(settle_update(sent, Some(4), Some(0), &i, 1_000), None);
+        i.failed_update = Some(Build(4));
+        let (state, error) = settle_update(sent, Some(4), Some(0), &i, 1_000).unwrap();
+        assert_eq!(state, "failed");
+        assert!(error.unwrap().contains("zurückgerollt"));
+        i.failed_update = None;
+        assert_eq!(
+            settle_update(sent, Some(4), Some(0), &i, UPDATE_SENT_TIMEOUT_MS + 1).map(|s| s.0),
+            Some("failed")
+        );
+        assert_eq!(
+            settle_update(Some("done"), Some(4), Some(0), &i, 1_000),
+            None
+        );
+        i.build = Build(9);
+        assert_eq!(
+            settle_update(sent, Some(4), Some(0), &i, 1_000),
+            Some(("done", None))
         );
     }
 

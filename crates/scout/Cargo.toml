@@ -11,9 +11,11 @@ publish.workspace = true
 [dependencies]
 fy-protocol.workspace = true
 fy-tls.workspace = true
+fy-sign.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+http-body-util = "0.1.3"
 hyper = { version = "1.13.1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["http1", "server", "service", "tokio"] }
 ring = { version = "0.17.14", default-features = false }

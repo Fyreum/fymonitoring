@@ -21,7 +21,9 @@ export function demoBasecamp(): ApiBasecamp {
     fingerprint: "sha256:3f9a6c1e0b7d24f85a1c93e6d0b4f7a28c5e1d9b6a0f3c7e2d8b4a1f6c9e0d3b",
     poll_interval_secs: 10,
     latest_scout_build: LATEST_SCOUT_BUILD,
+    scout_releases: TARGETS.slice(0, 2).map((target) => ({ target, build: LATEST_SCOUT_BUILD })),
     scout_targets: TARGETS.slice(0, 2),
+    auto_update_scouts: false,
   };
 }
 

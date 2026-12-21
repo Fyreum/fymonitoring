@@ -6,3 +6,5 @@ node_modules/
 .idea/
 /dist
 *.tsbuildinfo
+# Signaturschlüssel (fysign keygen) nie einchecken
+*.key

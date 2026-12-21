@@ -542,6 +542,7 @@ function AccountRow({
 function BasecampSection({ data }: { data: SettingsData }) {
   const { info, config } = data;
   const available = new Set(info.scout_targets);
+  const signed = new Map(info.scout_releases.map((r) => [r.target, r.build]));
   return (
     <Section id="basecamp" className="flex flex-col gap-5">
       <CardHeader
@@ -590,6 +591,11 @@ function BasecampSection({ data }: { data: SettingsData }) {
             "Stundenwerte",
             formatDays(config.retention_hour_days),
             <ConfigKey name="retention_hour_days" />,
+          ],
+          [
+            "Scout-Updates",
+            info.auto_update_scouts ? "Automatisch" : "Manuell (Detailseite)",
+            <ConfigKey name="auto_update_scouts" />,
           ],
           ["Adresse", <Mono>{config.listen}</Mono>, <ConfigKey name="listen" />],
           [
@@ -643,7 +649,11 @@ function BasecampSection({ data }: { data: SettingsData }) {
                   ) : (
                     <Minus className="size-3.5" aria-hidden="true" />
                   )}
-                  {ok ? "vorhanden" : "fehlt"}
+                  {!ok
+                    ? "fehlt"
+                    : signed.has(target)
+                      ? `signiert · b${signed.get(target)}`
+                      : "unsigniert"}
                 </span>
               </li>
             );

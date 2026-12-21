@@ -20,7 +20,6 @@ import { StatusBadge, StatusDot, statusLabel, UsageBar } from "./ui";
 interface Props {
   rows: ScoutRow[];
   nowMs: number;
-  latestBuild: number | null;
   sort: SortKey;
   dir: SortDir;
   onSort: (sort: SortKey, dir: SortDir) => void;
@@ -86,7 +85,7 @@ function Load({ scout, value }: { scout: Scout; value: number | null }) {
 }
 
 export function ScoutTable(props: Props) {
-  const { rows, nowMs, latestBuild, back } = props;
+  const { rows, nowMs, back } = props;
   return (
     <div className="hidden pb-2 md:block">
       <table className="w-full table-fixed border-collapse text-left text-sm">
@@ -199,7 +198,7 @@ export function ScoutTable(props: Props) {
                   <Load scout={scout} value={m.load} />
                 </td>
                 <td className="px-3 py-3">
-                  <Version scout={scout} latestBuild={latestBuild} />
+                  <Version scout={scout} nowMs={nowMs} />
                 </td>
                 <td className="px-3 py-3 text-right text-[13px] whitespace-nowrap text-fg-secondary">
                   <LastSeen scout={scout} nowMs={nowMs} />
@@ -263,7 +262,7 @@ function CardMetric({ label, children }: { label: string; children: ReactNode })
 }
 
 /** Karten für kleine Bildschirme */
-export function ScoutCards({ rows, nowMs, latestBuild, back }: Props) {
+export function ScoutCards({ rows, nowMs, back }: Props) {
   return (
     <ul className="flex flex-col gap-2 px-3 pb-3 md:hidden">
       {rows.map((row) => {
@@ -317,7 +316,7 @@ export function ScoutCards({ rows, nowMs, latestBuild, back }: Props) {
                 </div>
               )}
               <div className="flex items-center justify-between gap-3 text-xs text-fg-secondary">
-                <Version scout={scout} latestBuild={latestBuild} />
+                <Version scout={scout} nowMs={nowMs} />
                 <LastSeen scout={scout} nowMs={nowMs} />
               </div>
             </Link>

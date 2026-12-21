@@ -112,7 +112,6 @@ export function ScoutsPage({ mode }: Props) {
   const tableProps = {
     rows,
     nowMs,
-    latestBuild: fleet.latestBuild,
     sort: filters.sort,
     dir: filters.dir,
     onSort: (sort: ScoutFilters["sort"], dir: ScoutFilters["dir"]) => update({ sort, dir }),

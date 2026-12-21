@@ -15,6 +15,7 @@ import type uPlot from "uplot";
 
 import { KpiTile } from "../components/KpiTile";
 import { RemoveScoutDialog, EditScoutDialog } from "../components/ScoutDialogs";
+import { ScoutUpdate } from "../components/ScoutUpdate";
 import { TimeSeriesCard } from "../components/TimeSeriesCard";
 import {
   Button,
@@ -251,6 +252,13 @@ function DetailView({
           onRetried={onChanged}
         />
       )}
+      <ScoutUpdate
+        mode={mode}
+        detail={detail}
+        status={status}
+        nowMs={nowMs}
+        onChanged={onChanged}
+      />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <KpiTile
@@ -465,6 +473,12 @@ function Details({ detail, nowMs }: { detail: ScoutDetail; nowMs: number }) {
         <>
           <Mono>b{scout.build}</Mono>
           {scout.target && <span className="text-fg-muted"> · {scout.target}</span>}
+          {scout.update.availableBuild != null && (
+            <span className="text-warning-fg">
+              {" "}
+              · Update auf b{scout.update.availableBuild} verfügbar
+            </span>
+          )}
         </>
       ) : (
         "unbekannt"
