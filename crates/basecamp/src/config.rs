@@ -18,6 +18,9 @@ pub struct Config {
     pub poll_interval_secs: u32,
     /// Wie lange Messwerte aufbewahrt werden.
     pub retention_days: u32,
+    /// Scout-Binaries für den Installer als `<scout_dir>/<target>/fyscout`.
+    /// Default: `<data_dir>/scout`.
+    pub scout_dir: Option<PathBuf>,
 }
 
 impl Default for Config {
@@ -27,6 +30,7 @@ impl Default for Config {
             data_dir: PathBuf::from("data"),
             poll_interval_secs: 10,
             retention_days: 30,
+            scout_dir: None,
         }
     }
 }
@@ -57,6 +61,12 @@ impl Config {
 
     pub fn db_path(&self) -> PathBuf {
         self.data_dir.join("basecamp.db")
+    }
+
+    pub fn scout_dir(&self) -> PathBuf {
+        self.scout_dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("scout"))
     }
 
     pub fn retention_ms(&self) -> i64 {

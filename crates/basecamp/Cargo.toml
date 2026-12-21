@@ -17,7 +17,7 @@ hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled", "cache"] }
 # Die gebaute Web-UI (web/dist) wird ins Binary eingebettet.
 rust-embed = { version = "8.14.0", default-features = false, features = ["mime-guess"] }
-tokio = { version = "1.55.0", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1.55.0", default-features = false, features = ["macros", "net", "fs", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 http-body-util = "0.1"

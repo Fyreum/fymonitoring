@@ -148,6 +148,15 @@ Suchfeld (`surface-sunken`, Radius Pill, Höhe 36, Lupe links) + Filter-Chips (O
 - Status: siehe 2.2.
 - Version: Mono, `surface-raised`; „Update verfügbar“ als Warning-Badge; „nur lesen“ als neutrales Badge mit Schloss-Icon.
 
+### Dialog
+Natives `<dialog>` (Fokusfalle, Escape). `surface`, 1 px `border`, Radius `card`, max. 600 px breit; Backdrop Schwarz 55 %, im Light Mode zusätzlich der Overlay-Schatten. Kopf mit Titel (17 px / 600) und Schließen-Icon, scrollbarer Inhalt, Fußzeile mit Aktionen rechts (destruktive Aktion als Ghost-Danger links). Mobil als Bottom-Sheet mit Radius `tile` und 12 px Rand. Mehrschrittige Abläufe mit nummerierten Schritten (Ziffer in `surface-raised`-Kreis).
+
+### Formulare
+- Textfeld: Höhe 40, `surface-sunken`, 1 px `border`, Radius 12; Label darüber (13 px / 500), Hinweis darunter (12 px, `fg-secondary`). Fehler: Rahmen `danger`, Text `danger-fg` ersetzt den Hinweis.
+- Schalter: 40 × 24, an `primary` mit Knopf `on-primary`, aus `border-strong` mit Knopf `fg-secondary`; Label und Beschreibung links.
+- Befehle zum Kopieren: Mono 12 px auf `surface-sunken`, Radius 12, Kopier-Icon oben rechts (danach kurz ein Häkchen in `success-fg`).
+- Hinweise: Radius 12, 13 px; Info `surface-raised`, Warnung `warning` 12 %, Fehler `danger` 10 % mit `danger-fg`.
+
 ### Leere Zustände und Laden
 Skeletons in `surface-raised` mit sanftem Pulsieren; leere Zustände mit kurzem Text + einer Aktion.
 

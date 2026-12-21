@@ -8,6 +8,8 @@ export interface ApiBasecamp {
   fingerprint: string;
   poll_interval_secs: number;
   latest_scout_build: number | null;
+  /** Targets, für die der Installer ein Scout-Binary vom Basecamp laden kann */
+  scout_targets: string[];
 }
 
 interface ApiDisk {
@@ -78,26 +80,55 @@ export class ApiError extends Error {
   }
 }
 
-async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, { signal, headers: { Accept: "application/json" } });
-  const type = res.headers.get("content-type") ?? "";
-  if (!type.includes("application/json")) {
-    throw new ApiError(`${path}: keine JSON-Antwort (HTTP ${res.status})`, res.status);
-  }
-  const body: unknown = await res.json();
+interface RequestOptions {
+  method?: "GET" | "POST" | "DELETE";
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+/** JSON-Anfrage; Fehlertexte des Basecamps (`{"error": …}`) landen in der ApiError. */
+async function request<T>(path: string, { method = "GET", body, signal }: RequestOptions = {}) {
+  const res = await fetch(path, {
+    method,
+    signal,
+    headers: {
+      Accept: "application/json",
+      ...(body !== undefined && { "Content-Type": "application/json" }),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const isJson = (res.headers.get("content-type") ?? "").includes("application/json");
+  const data: unknown = isJson ? await res.json() : undefined;
   if (!res.ok) {
     const message =
-      body && typeof body === "object" && "error" in body ? String(body.error) : res.statusText;
-    throw new ApiError(`${path}: ${message}`, res.status);
+      data && typeof data === "object" && "error" in data ? String(data.error) : res.statusText;
+    throw new ApiError(message || `HTTP ${res.status}`, res.status);
   }
-  return body as T;
+  if (method === "GET" && !isJson) {
+    throw new ApiError(`${path}: keine JSON-Antwort (HTTP ${res.status})`, res.status);
+  }
+  return data as T;
+}
+
+export interface NewScout {
+  address: string;
+  fingerprint?: string;
+  name?: string;
+  tags?: string[];
 }
 
 export const api = {
-  basecamp: (signal?: AbortSignal) => getJson<ApiBasecamp>("/api/v1/basecamp", signal),
-  scouts: (signal?: AbortSignal) => getJson<ApiScout[]>("/api/v1/scouts", signal),
+  basecamp: (signal?: AbortSignal) => request<ApiBasecamp>("/api/v1/basecamp", { signal }),
+  scouts: (signal?: AbortSignal) => request<ApiScout[]>("/api/v1/scouts", { signal }),
+  scout: (id: number, signal?: AbortSignal) =>
+    request<ApiScout>(`/api/v1/scouts/${id}`, { signal }),
+  addScout: (scout: NewScout) =>
+    request<ApiScout>("/api/v1/scouts", { method: "POST", body: scout }),
+  deleteScout: (id: number) => request<void>(`/api/v1/scouts/${id}`, { method: "DELETE" }),
+  /** Sofort neu abfragen, statt die Wartezeit nach Fehlern abzuwarten */
+  pollNow: (id: number) => request<void>(`/api/v1/scouts/${id}/poll`, { method: "POST" }),
   series: (fromMs: number, stepMs: number, signal?: AbortSignal) =>
-    getJson<ApiSeries>(`/api/v1/series?from=${fromMs}&step=${stepMs}`, signal),
+    request<ApiSeries>(`/api/v1/series?from=${fromMs}&step=${stepMs}`, { signal }),
 };
 
 /** Führt Stammdaten und Zeitreihe zu den Scouts der UI zusammen. */

@@ -12,3 +12,8 @@ poll_interval_secs = 10
 
 # Wie lange Messwerte aufbewahrt werden (Tage).
 retention_days = 30
+
+# Scout-Binaries, die der Installer vom Basecamp lädt, abgelegt als
+# <scout_dir>/<target>/fyscout, z. B. x86_64-unknown-linux-musl/fyscout.
+# Default: <data_dir>/scout
+# scout_dir = "/var/lib/fybasecamp/scout"

@@ -1,12 +1,13 @@
 //! REST-API für die Web-UI unter `/api/v1`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use fy_protocol::{Build, DEFAULT_SCOUT_PORT, Fingerprint, PROTOCOL_VERSION};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -20,6 +21,7 @@ pub struct ApiState {
     pub pollers: Arc<Pollers>,
     pub fingerprint: Fingerprint,
     pub poll_interval_secs: u32,
+    pub scout_dir: PathBuf,
 }
 
 type Shared = Arc<ApiState>;
@@ -32,6 +34,7 @@ pub fn router(state: Shared) -> Router {
             "/api/v1/scouts/{id}",
             get(get_scout).patch(update_scout).delete(delete_scout),
         )
+        .route("/api/v1/scouts/{id}/poll", post(poll_now))
         .route("/api/v1/series", get(series))
         .with_state(state)
 }
@@ -44,6 +47,8 @@ struct BasecampInfo {
     poll_interval_secs: u32,
     /// Build der Scout-Version, die dieses Basecamp verteilen könnte (noch keine).
     latest_scout_build: Option<Build>,
+    /// Targets, für die der Installer ein Scout-Binary vom Basecamp laden kann.
+    scout_targets: Vec<&'static str>,
 }
 
 async fn basecamp(State(state): State<Shared>) -> Json<BasecampInfo> {
@@ -53,7 +58,21 @@ async fn basecamp(State(state): State<Shared>) -> Json<BasecampInfo> {
         fingerprint: state.fingerprint,
         poll_interval_secs: state.poll_interval_secs,
         latest_scout_build: None,
+        scout_targets: crate::install::available_targets(&state.scout_dir).await,
     })
+}
+
+/// Fragt einen Scout sofort ab, statt die Wartezeit nach Fehlern abzuwarten.
+async fn poll_now(
+    State(state): State<Shared>,
+    Path(id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let exists = state.db.read(move |s| s.poll_target(id)).await?.is_some();
+    if !exists {
+        return Err(not_found());
+    }
+    state.pollers.start(id);
+    Ok(StatusCode::ACCEPTED)
 }
 
 async fn list_scouts(State(state): State<Shared>) -> Result<Json<Vec<ScoutView>>, ApiError> {

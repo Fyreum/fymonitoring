@@ -1,8 +1,8 @@
 #!/bin/sh
 # FyMonitoring Scout – Installer
 #
-# Wird normalerweise vom Basecamp ausgeliefert, das --base-url und --trust vorausfüllt:
-#   curl -fsSL https://<basecamp>/install.sh | sudo sh -s -- --trust sha256:<fp> [--readonly]
+# Wird vom Basecamp ausgeliefert; den passenden Befehl zeigt der Dialog „Scout hinzufügen“:
+#   curl -fsSL https://<basecamp>/install.sh | sudo sh -s -- --base-url https://<basecamp> --trust sha256:<fp> [--readonly]
 #
 # Mehrfaches Ausführen ist erlaubt (Update des Binaries, zusätzliches Basecamp).
 set -eu
@@ -65,7 +65,7 @@ download() {
 
 echo "==> Benutzer $SERVICE_USER"
 if ! id -u "$SERVICE_USER" >/dev/null 2>&1; then
-    useradd --system --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
+    useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$SERVICE_USER"
 fi
 
 echo "==> Verzeichnisse"

@@ -40,15 +40,12 @@ cargo run -p fybasecamp -- fingerprint          # Fingerprint für `fyscout trus
 
 ## Scout einrichten
 
-1. Fingerprint des Basecamps holen: `fybasecamp fingerprint`
-2. Auf dem Server installieren und dem Basecamp vertrauen (`--readonly` verbietet Remote-Updates):
-   ```sh
-   sudo sh install.sh --trust sha256:… --readonly
-   ```
-   Der Installer gibt den Fingerprint des Scouts aus. Port 7443 muss vom Basecamp aus erreichbar sein.
-3. Scout im Basecamp eintragen (der „Scout hinzufügen“-Dialog folgt):
-   ```sh
-   curl -X POST http://127.0.0.1:8080/api/v1/scouts -H 'content-type: application/json' \
-     -d '{"address": "server.example:7443", "fingerprint": "sha256:…", "tags": ["prod"]}'
-   ```
-   Ohne `fingerprint` übernimmt das Basecamp das Zertifikat beim ersten Kontakt.
+1. Scout-Binary im Basecamp hinterlegen, z. B. `data/scout/x86_64-unknown-linux-musl/fyscout` (gebaut mit `scripts/build-scout.sh`).
+2. In der Web-UI **Scout hinzufügen** öffnen, die Adresse eintragen, unter der Server das Basecamp erreichen, und den angezeigten Befehl auf dem Server als root ausführen. Port 7443 muss vom Basecamp aus erreichbar sein.
+3. Im selben Dialog die Adresse des Servers eintragen. Der Dialog zeigt den ersten Kontakt samt Fingerprint zum Abgleich mit der Ausgabe des Installers.
+
+Ohne Web-UI geht es auch per API:
+```sh
+curl -X POST http://127.0.0.1:8080/api/v1/scouts -H 'content-type: application/json' \
+  -d '{"address": "server.example:7443", "fingerprint": "sha256:…", "tags": ["prod"]}'
+```

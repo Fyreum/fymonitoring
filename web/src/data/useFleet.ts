@@ -1,7 +1,7 @@
 // Lädt die Scouts samt Zeitreihe vom Basecamp und aktualisiert sie im Abfragetakt.
 // Ohne erreichbares Basecamp (z. B. `npm run dev` ohne Backend) oder mit `?demo` gibt es Demo-Daten.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { api, toScouts, type ApiBasecamp, type ApiScout } from "./api";
 import { demoScouts, LATEST_SCOUT_BUILD } from "./mock";
@@ -18,6 +18,8 @@ export interface Fleet {
   nowMs: number;
   /** Letzter Ladefehler im Live-Betrieb; die zuletzt geladenen Daten bleiben sichtbar. */
   error: string | null;
+  /** Sofort neu laden, z. B. nach dem Hinzufügen eines Scouts */
+  refresh: () => void;
 }
 
 type Mode = { kind: "loading" } | { kind: "demo" } | { kind: "live"; info: ApiBasecamp };
@@ -53,6 +55,8 @@ export function useFleet(rangeS: number): Fleet {
   const [mode, setMode] = useState<Mode>({ kind: "loading" });
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reload, setReload] = useState(0);
+  const refresh = useCallback(() => setReload((n) => n + 1), []);
 
   // Basecamp erkennen; schlägt das fehl, läuft die UI mit Demo-Daten.
   useEffect(() => {
@@ -119,7 +123,8 @@ export function useFleet(rangeS: number): Fleet {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [mode, rangeS]);
+    // `reload` startet den Takt neu und lädt dabei sofort.
+  }, [mode, rangeS, reload]);
 
   return {
     source: mode.kind === "live" && snapshot == null ? "loading" : mode.kind,
@@ -132,5 +137,6 @@ export function useFleet(rangeS: number): Fleet {
           : null,
     nowMs: snapshot?.nowMs ?? 0,
     error,
+    refresh,
   };
 }

@@ -90,16 +90,17 @@ Keine eigene CA nötig — beide Seiten pinnen den Zertifikats-Fingerprint der G
 Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlüssel der Client besitzt, und prüft danach den Fingerprint gegen die Tabelle `basecamps` (unbekannt → `403`). Ohne Client-Zertifikat scheitert schon der Handshake.
 
 1. Das Basecamp erzeugt beim ersten Start ein selbstsigniertes Client-Zertifikat.
-2. In der UI: **„Scout hinzufügen“** → Option „Remote-Updates erlauben“ → die UI erzeugt einen Einzeiler:
+2. In der UI: **„Scout hinzufügen“** → Option „Remote-Updates erlauben“ und die Adresse, unter der Server das Basecamp erreichen → die UI erzeugt einen Einzeiler:
    ```sh
-   curl -fsSL https://basecamp.example/install.sh | sudo sh -s -- --trust sha256:AB12… --readonly
+   curl -fsSL https://basecamp.example/install.sh | sudo sh -s -- --base-url https://basecamp.example --trust sha256:AB12… --readonly
    ```
-3. Der Installer (`packaging/install.sh`) lädt das Binary für die Architektur, legt Benutzer und Unit an; der Scout erzeugt sein eigenes Zertifikat, speichert Fingerprint + Scope des Basecamps und gibt seinen eigenen Fingerprint aus.
-4. Im Basecamp wird die Adresse des Scouts eingetragen; das Basecamp pinnt dessen Fingerprint (Anzeige zum Abgleich).
+3. Der Installer (`packaging/install.sh`, vom Basecamp ausgeliefert) lädt das Binary für die Architektur, legt Benutzer und Unit an; der Scout erzeugt sein eigenes Zertifikat, speichert Fingerprint + Scope des Basecamps und gibt seinen eigenen Fingerprint aus. Mehrfaches Ausführen ist erlaubt.
+4. Im selben Dialog wird die Adresse des Scouts eingetragen, optional mit dem Fingerprint aus Schritt 3. Der Dialog wartet auf den ersten Kontakt und zeigt Host, Build, Rechte und den gepinnten Fingerprint zum Abgleich, bei Fehlern einen Hinweis, was zu tun ist.
 
 - Der Scope (`read_only` / `update`) wird **auf dem Scout** durchgesetzt — ein kompromittiertes Basecamp kann sich nicht selbst hochstufen.
 - Weitere Basecamps: `fyscout trust <fp> [--readonly]`, entfernen mit `fyscout untrust <fp>`.
-- Ist das Basecamp vom Server aus nicht erreichbar, kann der Installer auch von GitHub Releases geladen werden (`--base-url`).
+- Ist das Basecamp vom Server aus nicht erreichbar, kann `--base-url` auch auf eine andere Quelle zeigen (später GitHub Releases), die dieselben Pfade anbietet.
+- Solange das Basecamp nur per HTTP erreichbar ist, warnt der Dialog: Installer und Binary könnten unterwegs verändert werden. Abhilfe schaffen TLS am Basecamp und die geplante Signaturprüfung der Binaries.
 
 **Annahme:** Da das Basecamp abfragt, braucht jeder Server einen erreichbaren Port (Default 7443). Falls das nicht überall geht, kann das Protokoll um einen Reverse-Modus (Scout baut die Verbindung auf) erweitert werden.
 
@@ -113,20 +114,22 @@ Der Scout akzeptiert im TLS-1.3-Handshake jedes Client-Zertifikat, dessen Schlü
   - Später: Rollup-Tabellen (1 min / 1 h, min/avg/max) für lange Zeiträume; bei mehreren hundert Scouts ist TimescaleDB der Upgrade-Pfad.
 - **Zeitreihen:** Die API mittelt serverseitig in Fenster fester Breite (`step`), ausgerichtet an Vielfachen von `step`, damit sich Punkte beim Nachladen nicht verschieben. Alle Scouts teilen dieselbe Zeitachse; leere Fenster sind `null` (Lücke im Chart).
 - **Web-Server:** axum liefert die REST-API unter `/api/v1` und die per `rust-embed` eingebettete Web-UI (`web/dist`, SPA-Fallback auf `index.html`). Fehlt der Web-Build beim Kompilieren, zeigt `/` einen Hinweis statt der UI.
+- **Installer-Dateien** (ohne Login abrufbar, enthalten keine Geheimnisse): `/install.sh`, `/scout/config.toml` und `/scout/fyscout.service` sind einkompiliert, `/scout/<target>/fyscout` kommt aus `scout_dir` (Default `data_dir/scout`), damit Scout-Builds ohne neues Basecamp ausgetauscht werden können. Nur die drei bekannten Targets werden ausgeliefert.
 - **Noch offen:** Login (einzelner Admin mit argon2 + Session-Cookie, OIDC später), eingebautes TLS (`rustls-acme`) oder Reverse-Proxy. Bis dahin lauscht das Basecamp standardmäßig nur auf `127.0.0.1` und warnt beim Start, wenn es auf anderen Adressen lauscht.
 - **Auslieferung:** einzelnes Binary, später zusätzlich ein Docker-Image.
 
 ### Konfiguration
-`basecamp.toml` im Arbeitsverzeichnis oder `--config <pfad>`; fehlt die Datei, gelten die Defaults. Vorlage: `packaging/basecamp.toml` (`listen`, `data_dir`, `poll_interval_secs`, `retention_days`).
+`basecamp.toml` im Arbeitsverzeichnis oder `--config <pfad>`; fehlt die Datei, gelten die Defaults. Vorlage: `packaging/basecamp.toml` (`listen`, `data_dir`, `poll_interval_secs`, `retention_days`, `scout_dir`).
 
 ### REST-API (Web-UI → Basecamp)
 ```
-GET    /api/v1/basecamp              → Build, Protokoll, Fingerprint, Abfragetakt
+GET    /api/v1/basecamp              → Build, Protokoll, Fingerprint, Abfragetakt, verfügbare Scout-Targets
 GET    /api/v1/scouts                → alle Scouts mit letztem Messwert und Disks
 POST   /api/v1/scouts                {"address", "fingerprint"?, "name"?, "tags"?} → 201 / 409
 GET    /api/v1/scouts/{id}
 PATCH  /api/v1/scouts/{id}           {"address"?, "name"?, "tags"?, "fingerprint"?}  (name/fingerprint: null setzt zurück)
 DELETE /api/v1/scouts/{id}           → Scout samt Messwerten löschen
+POST   /api/v1/scouts/{id}/poll      → sofort abfragen statt die Wartezeit nach Fehlern abzuwarten (202)
 GET    /api/v1/series?from&to&step&scout
        → {"t": [s…], "scouts": {"<id>": {"cpu", "mem", "load1", "net_rx", "net_tx"}}}
 ```
@@ -194,10 +197,12 @@ rustls läuft mit dem `ring`-Backend, damit kein cmake/nasm nötig ist. Seit rus
 - [x] Web-UI-Gerüst mit Theme (Auto/Hell/Dunkel), Übersicht mit Demo-Daten
 - [x] Installer-, systemd- und Config-Vorlagen
 - [x] Scout: Collector (`/proc`), SQLite-Puffer, HTTPS-Server mit mTLS, `trust`/`untrust`/`basecamps`/`fingerprint`
+- [x] Installer per Einzeiler vom Basecamp (getestet im Container mit Stubs für systemd)
 - [ ] Scout: Installer und systemd-Unit auf einem echten Server testen
 - [x] Basecamp: Zertifikat, Scout-Verwaltung mit Pinning, Poller, Speicher, REST-API, eingebettete Web-UI
 - [x] Web-UI an die echte API angebunden (Demo-Daten als Fallback)
 - [ ] Basecamp: Login, Systemd-Unit/Docker-Image, Rollups für lange Zeiträume
-- [ ] Web-UI: „Scout hinzufügen“-Dialog mit Install-Einzeiler, Scout-Detailseite (Load, Netz, Disks), Bearbeiten/Löschen
+- [x] Web-UI: „Scout hinzufügen“-Dialog mit Install-Einzeiler und Verbindungsprüfung
+- [ ] Web-UI: Scout-Detailseite (Load, Netz, Disks), Bearbeiten/Löschen in der Liste
 - [ ] CI: musl-Builds, Signieren, Releases mit Build-Nummern
 - [ ] Update-Mechanismus inkl. Rollback

@@ -1,13 +1,14 @@
-import { CloudOff, Cpu, HardDrive, MemoryStick, RadioTower } from "lucide-react";
+import { CloudOff, Cpu, HardDrive, MemoryStick, Plus, RadioTower } from "lucide-react";
 import { useMemo, useState } from "react";
 import type uPlot from "uplot";
 
+import { AddScoutDialog } from "./components/AddScoutDialog";
 import { DiskCard } from "./components/DiskCard";
 import { KpiTile } from "./components/KpiTile";
 import { BottomNav, TopNav } from "./components/Navigation";
 import { ResourceChartCard } from "./components/ResourceChartCard";
 import { ScoutList, type ScoutRow, type StatusFilter } from "./components/ScoutList";
-import { Card, Segmented } from "./components/ui";
+import { Button, Card, Segmented } from "./components/ui";
 import { sparklineOptions } from "./components/UPlotChart";
 import {
   diskPct,
@@ -44,6 +45,7 @@ export function App() {
   const { scouts, nowMs } = fleetData;
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<StatusFilter>("all");
+  const [adding, setAdding] = useState(false);
 
   const allRows = useMemo<ScoutRow[]>(
     () => scouts.map((scout) => ({ scout, status: scoutStatus(scout, nowMs) })),
@@ -144,7 +146,9 @@ export function App() {
           </p>
         )}
 
-        {fleetData.source === "live" && scouts.length === 0 && <NoScouts />}
+        {fleetData.source === "live" && scouts.length === 0 && (
+          <NoScouts onAdd={() => setAdding(true)} />
+        )}
 
         <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <KpiTile
@@ -208,9 +212,16 @@ export function App() {
           onStatusChange={setStatus}
           nowMs={nowMs}
           latestBuild={fleetData.latestBuild}
+          onAdd={() => setAdding(true)}
         />
       </main>
       <BottomNav />
+      <AddScoutDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        demo={fleetData.source === "demo"}
+        onChanged={fleetData.refresh}
+      />
     </div>
   );
 }
@@ -225,14 +236,20 @@ function SourceLine({ fleet, total, online }: { fleet: Fleet; total: number; onl
   );
 }
 
-function NoScouts() {
+function NoScouts({ onAdd }: { onAdd: () => void }) {
   return (
-    <Card className="flex flex-col gap-2">
-      <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Noch keine Scouts</h2>
-      <p className="text-sm text-fg-secondary">
-        Installiere einen Scout auf einem Server, vertraue dort diesem Basecamp und trage den Scout
-        hier ein. Die Schritte stehen in der README unter „Scout einrichten“.
-      </p>
+    <Card className="flex flex-col items-start gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Noch keine Scouts</h2>
+        <p className="mt-1 text-sm text-fg-secondary">
+          Installiere einen Scout auf einem Server und trage ihn hier ein. Danach erscheinen seine
+          Messwerte in der Übersicht.
+        </p>
+      </div>
+      <Button variant="primary" onClick={onAdd}>
+        <Plus className="size-4" aria-hidden="true" />
+        Scout hinzufügen
+      </Button>
     </Card>
   );
 }

@@ -1,4 +1,4 @@
-import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { useId, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 import { level, type Level, type ScoutStatus } from "../data/model";
 import { formatPct } from "../format";
@@ -186,5 +186,104 @@ export function Chip({
         <span className="font-mono text-xs text-fg-muted tabular-nums">{count}</span>
       )}
     </button>
+  );
+}
+
+type ButtonVariant = "primary" | "secondary" | "ghost" | "danger-ghost";
+
+const BUTTON_VARIANT: Record<ButtonVariant, string> = {
+  primary: "bg-primary text-on-primary hover:opacity-90",
+  secondary: "bg-surface-raised text-fg hover:bg-surface-hover",
+  ghost: "text-fg-secondary hover:bg-surface-hover hover:text-fg",
+  "danger-ghost": "text-danger-fg hover:bg-danger/10",
+};
+
+/** Pill-Button nach DESIGN.md 5; `compact` = 36 px, sonst 40 px. */
+export function Button({
+  variant = "secondary",
+  compact = false,
+  className = "",
+  type = "button",
+  ...rest
+}: ComponentPropsWithoutRef<"button"> & { variant?: ButtonVariant; compact?: boolean }) {
+  return (
+    <button
+      type={type}
+      className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-full text-sm font-medium whitespace-nowrap transition-[background-color,opacity,transform] duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 ${
+        compact ? "h-9 px-3.5" : "h-10 px-4"
+      } ${BUTTON_VARIANT[variant]} ${className}`}
+      {...rest}
+    />
+  );
+}
+
+export function Switch({
+  checked,
+  onChange,
+  label,
+  description,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: ReactNode;
+  description?: ReactNode;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start justify-between gap-4">
+      <span className="min-w-0">
+        <span className="block text-sm font-medium text-fg">{label}</span>
+        {description && (
+          <span className="mt-0.5 block text-[13px] text-fg-secondary">{description}</span>
+        )}
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative mt-0.5 h-6 w-10 shrink-0 rounded-full transition-colors duration-150 ${
+          checked ? "bg-primary" : "bg-border-strong"
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 left-0.5 size-5 rounded-full transition-transform duration-150 ${
+            checked ? "translate-x-4 bg-on-primary" : "bg-fg-secondary"
+          }`}
+        />
+      </button>
+    </label>
+  );
+}
+
+/** Beschriftetes Textfeld; `hint` steht darunter, `error` ersetzt ihn. */
+export function TextField({
+  label,
+  hint,
+  error,
+  className = "",
+  ...rest
+}: ComponentPropsWithoutRef<"input"> & { label: ReactNode; hint?: ReactNode; error?: string }) {
+  const id = useId();
+  const describedBy = hint || error ? `${id}-hint` : undefined;
+  return (
+    <div className={`flex min-w-0 flex-col gap-1.5 ${className}`}>
+      <label htmlFor={id} className="text-[13px] font-medium text-fg">
+        {label}
+      </label>
+      <input
+        id={id}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
+        className={`h-10 w-full min-w-0 rounded-xl border bg-surface-sunken px-3 text-sm text-fg placeholder:text-fg-muted focus:outline-none focus-visible:border-border-strong ${
+          error ? "border-danger" : "border-border"
+        }`}
+        {...rest}
+      />
+      {(error || hint) && (
+        <p id={describedBy} className={`text-xs ${error ? "text-danger-fg" : "text-fg-secondary"}`}>
+          {error ?? hint}
+        </p>
+      )}
+    </div>
   );
 }

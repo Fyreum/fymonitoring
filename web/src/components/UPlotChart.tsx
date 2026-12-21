@@ -77,6 +77,9 @@ function latest(u: uPlot, sidx: number): number | null {
 function gradientFill(color: string): uPlot.Series.Fill {
   return (u) => {
     const { top, height } = u.bbox;
+    // Ohne einen einzigen Messwert (z. B. frisch eingetragener Scout) ist die Fläche noch
+    // nicht vermessen; createLinearGradient würde mit NaN werfen und die ganze Seite abreißen.
+    if (!Number.isFinite(top) || !Number.isFinite(height)) return "transparent";
     const gradient = u.ctx.createLinearGradient(0, top, 0, top + height);
     gradient.addColorStop(0, withAlpha(color, 0.28));
     gradient.addColorStop(1, withAlpha(color, 0));

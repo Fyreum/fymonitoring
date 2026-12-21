@@ -1,4 +1,4 @@
-import { CircleArrowUp, Lock, Search, X } from "lucide-react";
+import { CircleArrowUp, Lock, Plus, Search, X } from "lucide-react";
 
 import {
   diskPct,
@@ -9,7 +9,7 @@ import {
   type ScoutStatus,
 } from "../data/model";
 import { formatRelative } from "../format";
-import { Card, Chip, StatusBadge, StatusDot, statusLabel, UsageBar } from "./ui";
+import { Button, Card, Chip, StatusBadge, StatusDot, statusLabel, UsageBar } from "./ui";
 
 export type StatusFilter = "all" | ScoutStatus;
 
@@ -29,6 +29,7 @@ interface Props {
   nowMs: number;
   /** Neuester verfügbarer Scout-Build; null = unbekannt, dann gibt es keinen Update-Hinweis */
   latestBuild: number | null;
+  onAdd: () => void;
 }
 
 const STATUS_FILTERS: StatusFilter[] = ["all", "online", "warning", "critical", "offline"];
@@ -42,11 +43,21 @@ export function ScoutList({
   onStatusChange,
   nowMs,
   latestBuild,
+  onAdd,
 }: Props) {
+  const addButton = (className: string) => (
+    <Button compact onClick={onAdd} className={className}>
+      <Plus className="size-4" aria-hidden="true" />
+      Hinzufügen
+    </Button>
+  );
   return (
     <Card className="flex min-w-0 flex-col gap-4 !p-0">
       <div className="flex flex-col gap-3 px-4 pt-4 sm:px-5 sm:pt-5 lg:flex-row lg:items-center lg:justify-between">
-        <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Scouts</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-[15px] font-semibold tracking-[-0.01em]">Scouts</h2>
+          {addButton("lg:hidden")}
+        </div>
         <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
           <div className="-mx-4 flex gap-2 overflow-x-auto px-4 sm:mx-0 sm:px-0">
             {STATUS_FILTERS.map((f) => (
@@ -61,6 +72,7 @@ export function ScoutList({
             ))}
           </div>
           <SearchField value={query} onChange={onQueryChange} />
+          {addButton("hidden lg:inline-flex")}
         </div>
       </div>
 

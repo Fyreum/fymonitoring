@@ -1,6 +1,7 @@
 mod api;
 mod client;
 mod config;
+mod install;
 mod log;
 mod poller;
 mod store;
@@ -133,8 +134,11 @@ fn serve(config_path: &Path) -> Result<(), String> {
             pollers,
             fingerprint,
             poll_interval_secs: config.poll_interval_secs,
+            scout_dir: config.scout_dir(),
         });
-        let app = api::router(state).fallback(web::static_files);
+        let app = api::router(state)
+            .merge(install::router(config.scout_dir()))
+            .fallback(web::static_files);
 
         let listener = tokio::net::TcpListener::bind(config.listen)
             .await
