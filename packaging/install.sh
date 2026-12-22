@@ -45,6 +45,8 @@ done
 [ -n "$BASE_URL" ] || fail "--base-url fehlt"
 [ -n "$TRUST" ] || fail "--trust fehlt"
 command -v systemctl >/dev/null 2>&1 || fail "systemd wird benötigt"
+command -v runuser >/dev/null 2>&1 || command -v setpriv >/dev/null 2>&1 \
+    || fail "runuser oder setpriv (util-linux) wird benötigt"
 
 case "$(uname -m)" in
     x86_64|amd64)  TARGET=x86_64-unknown-linux-musl ;;
@@ -60,6 +62,18 @@ download() {
         wget -qO "$2" "$1"
     else
         fail "curl oder wget wird benötigt"
+    fi
+}
+
+# $INSTALL_DIR gehört dem Dienstbenutzer, damit Remote-Updates das Binary tauschen können –
+# ein kompromittierter Scout könnte es also jederzeit ersetzen. root führt es daher nie aus;
+# `trust` und `fingerprint` laufen als Dienstbenutzer und schreiben nur in $DATA_DIR, das ihm
+# ohnehin gehört.
+as_service_user() {
+    if command -v runuser >/dev/null 2>&1; then
+        runuser -u "$SERVICE_USER" -- "$@"
+    else
+        setpriv --reuid="$SERVICE_USER" --regid="$SERVICE_USER" --init-groups -- "$@"
     fi
 }
 
@@ -87,18 +101,18 @@ if [ ! -f "$CONFIG_DIR/config.toml" ]; then
     download "$BASE_URL/scout/config.toml" "$CONFIG_DIR/config.toml"
 fi
 
+chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR" "$DATA_DIR"
+
 echo "==> Basecamp vertrauen"
 if [ "$READONLY" -eq 1 ]; then
-    "$INSTALL_DIR/fyscout" trust "$TRUST" --readonly
+    as_service_user "$INSTALL_DIR/fyscout" trust "$TRUST" --readonly
 else
-    "$INSTALL_DIR/fyscout" trust "$TRUST"
+    as_service_user "$INSTALL_DIR/fyscout" trust "$TRUST"
 fi
 
-# Zertifikat jetzt erzeugen, vor chown und Dienststart: sonst erzeugen Dienst und
+# Zertifikat jetzt erzeugen, vor dem Dienststart: sonst erzeugen Dienst und
 # `fyscout fingerprint` es gleichzeitig, und der angezeigte Fingerprint wäre der falsche.
-FINGERPRINT="$("$INSTALL_DIR/fyscout" fingerprint)"
-
-chown -R "$SERVICE_USER:$SERVICE_USER" "$INSTALL_DIR" "$DATA_DIR"
+FINGERPRINT="$(as_service_user "$INSTALL_DIR/fyscout" fingerprint)"
 
 echo "==> systemd-Unit"
 download "$BASE_URL/scout/fyscout.service" /etc/systemd/system/fyscout.service

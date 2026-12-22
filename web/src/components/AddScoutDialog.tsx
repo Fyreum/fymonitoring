@@ -191,7 +191,7 @@ function FormStep({
               <div className="mt-2 flex flex-col gap-1.5">
                 <span>Dann genügt es, diesem Basecamp zu vertrauen:</span>
                 <CommandBlock
-                  command={`sudo /opt/fyscout/fyscout trust ${basecampFp}${readonlyFlag}`}
+                  command={`sudo -u fyscout /opt/fyscout/fyscout trust ${basecampFp}${readonlyFlag}`}
                 />
               </div>
             </details>

@@ -140,9 +140,11 @@ fn fingerprint_arg(args: &Args) -> Result<Fingerprint, String> {
     }
 }
 
-/// Läuft eine CLI-Aktion als root (z. B. aus dem Installer), gehören neu angelegte
-/// Dateien root – der Dienst-Benutzer könnte sie dann nicht schreiben. Daher werden sie
-/// dem Besitzer des Datenverzeichnisses übergeben. Ohne root-Rechte ist das ein No-op.
+/// Läuft eine CLI-Aktion als root (z. B. `sudo fyscout trust` statt `sudo -u fyscout …`),
+/// gehören neu angelegte Dateien root – der Dienst-Benutzer könnte sie dann nicht schreiben.
+/// Daher werden sie dem Besitzer des Datenverzeichnisses übergeben. Ohne root-Rechte ist das
+/// ein No-op. `lchown`: Das Verzeichnis gehört dem Dienst; einem dort abgelegten Symlink
+/// folgt root nicht.
 fn fix_ownership(dir: &Path) {
     #[cfg(unix)]
     {
@@ -152,7 +154,7 @@ fn fix_ownership(dir: &Path) {
         };
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.flatten() {
-                let _ = std::os::unix::fs::chown(entry.path(), Some(meta.uid()), Some(meta.gid()));
+                let _ = std::os::unix::fs::lchown(entry.path(), Some(meta.uid()), Some(meta.gid()));
             }
         }
     }
