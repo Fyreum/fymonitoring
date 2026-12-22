@@ -1,8 +1,14 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/app-icon.svg" width="64" height="64" alt="">
 
 # FyMonitoring
 
 Leichtgewichtiges System-Monitoring: **Scouts** sammeln auf Servern CPU-, RAM-, Disk- und Netzwerk-Metriken und puffern sie, bis jedes verbundene **Basecamp** sie abgeholt hat. Das Basecamp speichert die Daten und visualisiert sie in einer Web-UI.
+
+**Funktionen**
+
+- **Scout:** ein statisches Binary (x86_64, aarch64, armv7), wenige MB RAM, Installation per Einzeiler vom Basecamp. Puffert Messwerte, bis jedes verbundene Basecamp sie abgeholt hat (höchstens `retention_hours`, Default 24 h). Verbindung per mTLS mit Fingerprint-Pinning; Remote-Updates lassen sich beim Einrichten abschalten (`--readonly`).
+- **Basecamp:** Web-UI für Desktop und Handy (hell/dunkel, als App installierbar) mit Übersicht, Scout-Verwaltung mit Filtern, Detailseiten mit Verläufen von 15 Minuten bis zu einem Jahr, Alarmen mit Benachrichtigungen und Einstellungen. Konten mit Login, eingebautes HTTPS, signierte Remote-Updates der Scouts mit automatischem Rollback.
+- **Versionen:** fortlaufende Build-Nummern (`b57`), gesetzt beim Bauen über `FY_BUILD`.
 
 - Architektur und Tech Stack: [docs/TECHSTACK.md](docs/TECHSTACK.md)
 - Design-System der Web-UI: [DESIGN.md](DESIGN.md)
@@ -160,7 +166,7 @@ Das Basecamp verteilt die Scout-Builds aus seinem Scout-Verzeichnis (`scout_dir`
 1. **Schlüssel** einmalig anlegen und gut aufbewahren: `fysign keygen release.key` (`cargo run -p fy-sign -- keygen release.key`). Wer ihn verliert, muss alle Scouts einmal neu installieren.
 2. **Release mit Signatur bauen:** `FY_SIGNING_KEY=release.key scripts/build-release.sh 58`. Neben jedem Scout liegt dann `scout/<target>/fyscout.sig`.
 3. **Neue Scout-Builds ins Basecamp:** das Release-Archiv wie oben installieren – oder nur `scout/<target>/fyscout` und `fyscout.sig` nach `scout_dir` kopieren. Das Basecamp erkennt sie ohne Neustart.
-4. **Einspielen:** In der Übersicht tragen veraltete Scouts „Update verfügbar“. Auf der Detailseite „Jetzt aktualisieren“: Der Scout prüft Signatur, Target und Build, tauscht das Binary und startet neu; die nächste Abfrage zeigt den neuen Build. Mit `auto_update_scouts = true` in `basecamp.toml` geschieht das automatisch.
+4. **Einspielen:** In Übersicht und Scout-Liste tragen veraltete Scouts „Update verfügbar“. Auf der Detailseite „Jetzt aktualisieren“: Der Scout prüft Signatur, Target und Build, tauscht das Binary und startet neu; die nächste Abfrage zeigt den neuen Build. Mit `auto_update_scouts = true` in `basecamp.toml` geschieht das automatisch.
 
 Nicht möglich ist ein Update, wenn der Scout beim Einrichten nur Lesen erlaubt hat (`--readonly`, ändern mit `sudo /opt/fyscout/fyscout trust <fingerprint>`), `allow_updates = false` in `/etc/fyscout/config.toml` steht oder der Scout ohne bzw. mit anderem Schlüssel gebaut wurde – die Web-UI nennt jeweils den Grund.
 

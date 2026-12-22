@@ -27,7 +27,7 @@ import {
   type HistoryFilter,
 } from "../data/useAlerts";
 import { errorText } from "../data/validation";
-import { formatDateTime, formatRelative } from "../format";
+import { count, formatDateTime, formatRelative } from "../format";
 import { Link, paths } from "../router";
 
 type DialogState =
@@ -68,8 +68,9 @@ export function AlertsPage({ mode }: { mode: Mode }) {
               <>Verbinde mit Basecamp …</>
             ) : (
               <>
-                {active.alerts.length} aktiv · {data.rules.filter((r) => r.enabled).length} Regeln ·{" "}
-                {data.channels.filter((c) => c.enabled).length} Kanäle
+                {active.alerts.length} aktiv ·{" "}
+                {count(data.rules.filter((r) => r.enabled).length, "Regel", "Regeln")} ·{" "}
+                {count(data.channels.filter((c) => c.enabled).length, "Kanal", "Kanäle")}
                 {demo && " · Demo-Daten"}
               </>
             )}

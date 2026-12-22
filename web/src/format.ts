@@ -87,3 +87,8 @@ export function formatDuration(seconds: number): string {
   if (seconds < 3600) return `${formatNumber(seconds / 60)} Min.`;
   return `${formatNumber(seconds / 3600)} Std.`;
 }
+
+/** Anzahl mit Einzahl oder Mehrzahl: `count(1, "Scout", "Scouts")` → „1 Scout“ */
+export function count(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}

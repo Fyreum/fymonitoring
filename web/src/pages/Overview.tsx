@@ -21,7 +21,7 @@ import {
 import type { Mode } from "../data/basecamp";
 import { RANGE_OPTIONS, RANGES, type Range } from "../data/ranges";
 import { useFleet, type Fleet } from "../data/useFleet";
-import { formatPct } from "../format";
+import { count, formatPct } from "../format";
 
 const cpuSpark = sparklineOptions("--chart-cpu", [0, 100]);
 const memSpark = sparklineOptions("--chart-memory", [0, 100]);
@@ -137,14 +137,14 @@ export function Overview({ mode, range, onRangeChange }: Props) {
           label="Ø CPU"
           icon={Cpu}
           value={formatPct(fleet.cpu)}
-          hint={`über ${onlineScouts.length} aktive Scouts`}
+          hint={`über ${count(onlineScouts.length, "aktiven Scout", "aktive Scouts")}`}
           spark={{ makeOptions: cpuSpark, data: fleet.cpuData }}
         />
         <KpiTile
           label="Ø RAM"
           icon={MemoryStick}
           value={formatPct(fleet.mem)}
-          hint={`über ${onlineScouts.length} aktive Scouts`}
+          hint={`über ${count(onlineScouts.length, "aktiven Scout", "aktive Scouts")}`}
           spark={{ makeOptions: memSpark, data: fleet.memData }}
         />
         <KpiTile
@@ -209,7 +209,7 @@ function SourceLine({ fleet, total, online }: { fleet: Fleet; total: number; onl
   if (fleet.source === "loading") return <>Verbinde mit Basecamp …</>;
   return (
     <>
-      {total} Scouts · {online} online
+      {count(total, "Scout", "Scouts")} · {online} online
       {fleet.source === "demo" && " · Demo-Daten"}
     </>
   );

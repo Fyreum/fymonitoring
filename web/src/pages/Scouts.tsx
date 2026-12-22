@@ -24,6 +24,7 @@ import {
 } from "../data/scoutFilters";
 import { useFleet } from "../data/useFleet";
 import { paths, setSearchParams, useSearchParams, type BackTarget } from "../router";
+import { count } from "../format";
 
 /** Für aktuelle Werte und Status reicht ein kurzer Zeitraum. */
 const RANGE_S = 15 * 60;
@@ -127,7 +128,7 @@ export function ScoutsPage({ mode }: Props) {
               "Verbinde mit Basecamp …"
             ) : (
               <>
-                {allRows.length} Scouts · {online} online
+                {count(allRows.length, "Scout", "Scouts")} · {online} online
                 {fleet.source === "demo" && " · Demo-Daten"}
               </>
             )}
@@ -184,7 +185,9 @@ export function ScoutsPage({ mode }: Props) {
           )}
           <div className="flex min-h-9 flex-wrap items-center justify-between gap-3">
             <p className="text-[13px] text-fg-secondary" aria-live="polite">
-              {filtered ? `${rows.length} von ${allRows.length} Scouts` : `${rows.length} Scouts`}
+              {filtered
+                ? `${rows.length} von ${count(allRows.length, "Scout", "Scouts")}`
+                : count(rows.length, "Scout", "Scouts")}
             </p>
             {filtered && (
               <Button
