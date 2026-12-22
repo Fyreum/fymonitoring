@@ -3,13 +3,16 @@
 //! URLs von Discord und Slack (und oft auch von Webhooks) sind selbst das Geheimnis. Sie stehen
 //! deshalb weder im Log noch in Fehlermeldungen – dort erscheint nur der Host.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hyper::Uri;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{Semaphore, mpsc, watch};
 
 use super::http::{DeliveryError, HttpClient};
 use super::store::{self, AlertEvent, Channel};
@@ -415,15 +418,220 @@ pub fn build_request(
     Ok(req)
 }
 
+/// Zustellen und Ergebnis am Kanal festhalten; in Tests ersetzbar.
+trait Outbox: Send + Sync + 'static {
+    fn post<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<(), DeliveryError>>;
+    fn record(&self, channel_id: i64, result: Result<(), String>) -> BoxFuture<'_, ()>;
+}
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Echte Zustellung per HTTP, Ergebnis in der Datenbank.
+struct Live {
+    db: Db,
+    client: Arc<HttpClient>,
+}
+
+impl Outbox for Live {
+    fn post<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<(), DeliveryError>> {
+        Box::pin(self.client.post(request))
+    }
+
+    fn record(&self, id: i64, result: Result<(), String>) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let now = now_ms();
+            if let Err(e) = self
+                .db
+                .write(move |s| store::record_delivery(&s.conn, id, &result, now))
+                .await
+            {
+                log::error(format_args!("Zustellstatus speichern: {e}"));
+            }
+        })
+    }
+}
+
+/// Reihenfolge je Alarm und Kanal: „Behoben“ darf nie vor „Ausgelöst“ ankommen.
+///
+/// Jede Zustellung läuft als eigener Task mit eigenen Wiederholungen. Ohne Abstimmung könnte
+/// „Behoben“ sofort durchgehen, während die Auslöse-Meldung noch auf ihre Wiederholung wartet –
+/// kommt sie danach an, sieht der Empfänger einen offenen Vorfall, der längst vorbei ist.
+/// Deshalb merkt sich `Order` je (Alarm-ID, Kanal-ID) die noch offene Auslöse-Meldung:
+///
+/// - **Noch kein Versuch gestartet** (z. B. wartet auf einen freien Platz): Der Empfänger kann den
+///   Alarm nicht kennen. Auslöse-Meldung und „Behoben“ entfallen beide.
+/// - **Mindestens ein Versuch gestartet:** Ob er ankam, ist nicht sicher (eine Zeitüberschreitung
+///   kann nach dem Empfang auftreten). Die Auslöse-Meldung versucht es nicht erneut, ein laufender
+///   Versuch darf zu Ende gehen; „Behoben“ wird erst danach gesendet. So kommt „Behoben“ immer
+///   zuletzt an – schlimmstenfalls ohne vorheriges „Ausgelöst“, nie umgekehrt.
+///
+/// Verwerfen allein wäre bei einem schon gestarteten Versuch nicht sicher, reines Warten auf alle
+/// Wiederholungen (bis zu 6 Minuten) schickte eine veraltete Auslöse-Meldung hinterher.
+#[derive(Default)]
+struct Order {
+    open: Mutex<HashMap<(i64, i64), Open>>,
+}
+
+/// Eine noch nicht abgeschlossene Auslöse-Meldung.
+struct Open {
+    /// Mindestens ein Versuch ist gestartet; der Empfänger hat die Meldung womöglich.
+    attempted: bool,
+    /// „Behoben“ ist eingereiht: keine weiteren Versuche.
+    resolved: watch::Sender<bool>,
+    /// Schließt, sobald die Auslöse-Meldung abgeschlossen ist.
+    done: watch::Receiver<()>,
+}
+
+impl Order {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(i64, i64), Open>> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn firing(self: &Arc<Self>, key: (i64, i64)) -> Sequence {
+        let (resolved, resolved_rx) = watch::channel(false);
+        let (done_tx, done) = watch::channel(());
+        self.lock().insert(
+            key,
+            Open {
+                attempted: false,
+                resolved,
+                done,
+            },
+        );
+        Sequence::Firing(FiringGuard {
+            order: self.clone(),
+            key,
+            resolved: resolved_rx,
+            _done: done_tx,
+        })
+    }
+
+    /// Reiht „Behoben“ ein; `None`: entfällt, weil die Auslöse-Meldung nie versucht wurde.
+    fn resolved(&self, key: (i64, i64)) -> Option<Sequence> {
+        let mut open = self.lock();
+        match open.get(&key) {
+            None => Some(Sequence::Free),
+            Some(o) if !o.attempted => {
+                if let Some(o) = open.remove(&key) {
+                    o.resolved.send_replace(true);
+                }
+                None
+            }
+            Some(o) => {
+                o.resolved.send_replace(true);
+                Some(Sequence::After(o.done.clone()))
+            }
+        }
+    }
+
+    /// Vor jedem Versuch der Auslöse-Meldung: `false`, wenn „Behoben“ schon eingereiht ist.
+    fn attempt(&self, key: (i64, i64)) -> bool {
+        match self.lock().get_mut(&key) {
+            Some(o) if !*o.resolved.borrow() => {
+                o.attempted = true;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Eine Auslöse-Meldung in [`Order`]. Fällt sie weg, ist die Meldung abgeschlossen und ein
+/// wartendes „Behoben“ darf los.
+struct FiringGuard {
+    order: Arc<Order>,
+    key: (i64, i64),
+    resolved: watch::Receiver<bool>,
+    _done: watch::Sender<()>,
+}
+
+impl FiringGuard {
+    /// Endet, sobald „Behoben“ eingereiht ist.
+    async fn superseded(&mut self) {
+        let _ = self.resolved.wait_for(|r| *r).await;
+    }
+}
+
+impl Drop for FiringGuard {
+    fn drop(&mut self) {
+        self.order.lock().remove(&self.key);
+    }
+}
+
+enum Sequence {
+    /// Ohne Abhängigkeit senden.
+    Free,
+    /// Auslöse-Meldung.
+    Firing(FiringGuard),
+    /// „Behoben“: erst senden, wenn die Auslöse-Meldung abgeschlossen ist.
+    After(watch::Receiver<()>),
+}
+
 struct Job {
     channel: Channel,
     message: Arc<Message>,
+    sequence: Sequence,
+}
+
+/// Warteschlange mit Zustellung im Hintergrund.
+struct Dispatcher {
+    queue: mpsc::UnboundedSender<Job>,
+    order: Arc<Order>,
+}
+
+impl Dispatcher {
+    fn start(outbox: Arc<dyn Outbox>) -> Dispatcher {
+        let (queue, mut rx) = mpsc::unbounded_channel::<Job>();
+        let limit = Arc::new(Semaphore::new(PARALLEL));
+        tokio::spawn(async move {
+            while let Some(job) = rx.recv().await {
+                let (outbox, limit) = (outbox.clone(), limit.clone());
+                tokio::spawn(async move { deliver(&*outbox, &limit, job).await });
+            }
+        });
+        Dispatcher {
+            queue,
+            order: Arc::default(),
+        }
+    }
+
+    fn send(
+        &self,
+        kind: NoticeKind,
+        alert_id: i64,
+        message: &Arc<Message>,
+        channels: Vec<Channel>,
+    ) {
+        for channel in channels {
+            let key = (alert_id, channel.id);
+            let sequence = match kind {
+                NoticeKind::Firing => self.order.firing(key),
+                NoticeKind::Resolved => match self.order.resolved(key) {
+                    Some(sequence) => sequence,
+                    None => {
+                        log::info(format_args!(
+                            "Kanal „{}“: Alarm {alert_id} behoben, bevor die Auslöse-Meldung \
+                             zugestellt war – beide Meldungen entfallen",
+                            channel.name
+                        ));
+                        continue;
+                    }
+                },
+            };
+            let _ = self.queue.send(Job {
+                channel,
+                message: message.clone(),
+                sequence,
+            });
+        }
+    }
 }
 
 /// Versand im Hintergrund: Benachrichtigungen landen in einer Warteschlange, jede Zustellung wird
 /// bis zu viermal versucht (sofort, nach 10 s, 1 min, 5 min). Das Ergebnis steht am Kanal.
+/// Je Alarm und Kanal kommt „Behoben“ nie vor „Ausgelöst“ an (siehe [`Order`]).
 pub struct Notifier {
-    queue: mpsc::UnboundedSender<Job>,
+    dispatcher: Dispatcher,
     db: Db,
     client: Arc<HttpClient>,
 }
@@ -431,16 +639,15 @@ pub struct Notifier {
 impl Notifier {
     pub fn start(db: Db) -> Result<Notifier, String> {
         let client = Arc::new(HttpClient::new()?);
-        let (queue, mut rx) = mpsc::unbounded_channel::<Job>();
-        let limit = Arc::new(Semaphore::new(PARALLEL));
-        let (worker_db, worker_client) = (db.clone(), client.clone());
-        tokio::spawn(async move {
-            while let Some(job) = rx.recv().await {
-                let (db, client, limit) = (worker_db.clone(), worker_client.clone(), limit.clone());
-                tokio::spawn(async move { deliver(db, client, limit, job).await });
-            }
+        let outbox = Arc::new(Live {
+            db: db.clone(),
+            client: client.clone(),
         });
-        Ok(Notifier { queue, db, client })
+        Ok(Notifier {
+            dispatcher: Dispatcher::start(outbox),
+            db,
+            client,
+        })
     }
 
     /// Benachrichtigt alle aktiven Kanäle, deren Mindest-Schwere der Alarm erreicht.
@@ -453,15 +660,11 @@ impl Notifier {
                 return;
             }
         };
-        for channel in channels
+        let channels = channels
             .into_iter()
             .filter(|c| c.enabled && event.severity >= c.min_severity)
-        {
-            let _ = self.queue.send(Job {
-                channel,
-                message: message.clone(),
-            });
-        }
+            .collect();
+        self.dispatcher.send(kind, event.id, &message, channels);
     }
 
     /// Schickt eine Testnachricht, einmal und ohne Wiederholung; der Fehlertext geht an die UI.
@@ -476,40 +679,27 @@ impl Notifier {
     }
 }
 
-async fn deliver(db: Db, client: Arc<HttpClient>, limit: Arc<Semaphore>, job: Job) {
-    let channel = &job.channel;
-    let result = match build_request(
-        channel.kind,
-        &channel.url,
-        channel.token.as_deref(),
-        &job.message,
-    ) {
-        Err(e) => Err(e),
-        Ok(request) => {
-            let mut attempt = 0;
-            loop {
-                let outcome = {
-                    let _permit = limit.acquire().await.expect("Semaphore offen");
-                    client.post(&request).await
-                };
-                match outcome {
-                    Ok(()) => break Ok(()),
-                    Err(DeliveryError::Permanent(e)) => break Err(e),
-                    Err(DeliveryError::Retry(e)) => {
-                        let Some(delay) = RETRY_DELAYS.get(attempt) else {
-                            break Err(e);
-                        };
-                        log::warn(format_args!(
-                            "Kanal „{}“: {e} – neuer Versuch in {} s",
-                            channel.name,
-                            delay.as_secs()
-                        ));
-                        attempt += 1;
-                        tokio::time::sleep(*delay).await;
-                    }
-                }
-            }
+async fn deliver(outbox: &dyn Outbox, limit: &Semaphore, job: Job) {
+    let Job {
+        channel,
+        message,
+        sequence,
+    } = job;
+    let mut guard = match sequence {
+        Sequence::Free => None,
+        Sequence::Firing(guard) => Some(guard),
+        Sequence::After(mut done) => {
+            // Wartet, bis der Sender der Auslöse-Meldung wegfällt.
+            while done.changed().await.is_ok() {}
+            None
         }
+    };
+    let Some(result) = attempts(outbox, limit, &channel, &message, guard.as_mut()).await else {
+        log::info(format_args!(
+            "Kanal „{}“: Alarm inzwischen behoben – Auslöse-Meldung wird nicht mehr zugestellt",
+            channel.name
+        ));
+        return;
     };
     if let Err(e) = &result {
         log::error(format_args!(
@@ -517,13 +707,59 @@ async fn deliver(db: Db, client: Arc<HttpClient>, limit: Arc<Semaphore>, job: Jo
             channel.name
         ));
     }
-    let id = channel.id;
-    let now = now_ms();
-    if let Err(e) = db
-        .write(move |s| store::record_delivery(&s.conn, id, &result, now))
-        .await
-    {
-        log::error(format_args!("Zustellstatus speichern: {e}"));
+    outbox.record(channel.id, result).await;
+    // Erst jetzt darf ein wartendes „Behoben“ los.
+    drop(guard);
+}
+
+/// Bis zu vier Versuche. `None`: Auslöse-Meldung abgebrochen, weil der Alarm behoben ist.
+async fn attempts(
+    outbox: &dyn Outbox,
+    limit: &Semaphore,
+    channel: &Channel,
+    message: &Message,
+    mut firing: Option<&mut FiringGuard>,
+) -> Option<Result<(), String>> {
+    let request = match build_request(
+        channel.kind,
+        &channel.url,
+        channel.token.as_deref(),
+        message,
+    ) {
+        Ok(request) => request,
+        Err(e) => return Some(Err(e)),
+    };
+    let mut attempt = 0;
+    loop {
+        let outcome = {
+            let _permit = limit.acquire().await.expect("Semaphore offen");
+            if firing.as_ref().is_some_and(|f| !f.order.attempt(f.key)) {
+                return None;
+            }
+            outbox.post(&request).await
+        };
+        match outcome {
+            Ok(()) => return Some(Ok(())),
+            Err(DeliveryError::Permanent(e)) => return Some(Err(e)),
+            Err(DeliveryError::Retry(e)) => {
+                let Some(delay) = RETRY_DELAYS.get(attempt) else {
+                    return Some(Err(e));
+                };
+                log::warn(format_args!(
+                    "Kanal „{}“: {e} – neuer Versuch in {} s",
+                    channel.name,
+                    delay.as_secs()
+                ));
+                attempt += 1;
+                match firing.as_deref_mut() {
+                    Some(f) => tokio::select! {
+                        _ = tokio::time::sleep(*delay) => {}
+                        _ = f.superseded() => return None,
+                    },
+                    None => tokio::time::sleep(*delay).await,
+                }
+            }
+        }
     }
 }
 
@@ -704,6 +940,122 @@ mod tests {
             build_request(ChannelKind::Webhook, "http://h/x", None, &test_message()).unwrap();
         assert_eq!(test.body["event"], "test");
         assert!(test.body["alert"].is_null());
+    }
+
+    /// Zustellung ohne Netz: merkt sich die Reihenfolge (`event` der Nachricht) und antwortet
+    /// nach Drehbuch; die Auslöse-Meldung kann bis zur Freigabe hängen bleiben.
+    #[derive(Default)]
+    struct Fake {
+        posted: Mutex<Vec<String>>,
+        script: Mutex<std::collections::VecDeque<Result<(), DeliveryError>>>,
+        hold_firing: bool,
+        release: tokio::sync::Notify,
+    }
+
+    impl Outbox for Fake {
+        fn post<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<(), DeliveryError>> {
+            Box::pin(async move {
+                let event = request.body["event"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                self.posted.lock().unwrap().push(event.clone());
+                if self.hold_firing && event == "firing" {
+                    self.release.notified().await;
+                }
+                self.script.lock().unwrap().pop_front().unwrap_or(Ok(()))
+            })
+        }
+
+        fn record(&self, _: i64, _: Result<(), String>) -> BoxFuture<'_, ()> {
+            Box::pin(async {})
+        }
+    }
+
+    impl Fake {
+        fn posted(&self) -> Vec<String> {
+            self.posted.lock().unwrap().clone()
+        }
+    }
+
+    fn webhook() -> Channel {
+        Channel {
+            id: 1,
+            name: "Hook".into(),
+            kind: ChannelKind::Webhook,
+            url: "http://h.example/x".into(),
+            token: None,
+            enabled: true,
+            min_severity: Severity::Warning,
+            created_ms: 0,
+            last_ok_ms: None,
+            last_error: None,
+            last_error_ms: None,
+        }
+    }
+
+    fn notify(d: &Dispatcher, kind: NoticeKind) {
+        let message = Arc::new(alert_message(kind, &event(Metric::Cpu), 10 * MIN));
+        d.send(kind, 7, &message, vec![webhook()]);
+    }
+
+    /// Lässt alle Tasks laufen; die angehaltene Uhr springt dabei vor.
+    async fn settle(d: Duration) {
+        tokio::time::sleep(d).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resolved_cuts_short_pending_retry() {
+        let fake = Arc::new(Fake::default());
+        fake.script
+            .lock()
+            .unwrap()
+            .push_back(Err(DeliveryError::Retry("HTTP 503".into())));
+        let d = Dispatcher::start(fake.clone());
+        notify(&d, NoticeKind::Firing);
+        settle(Duration::from_secs(1)).await;
+        assert_eq!(fake.posted(), ["firing"], "erster Versuch, wartet auf 10 s");
+
+        notify(&d, NoticeKind::Resolved);
+        settle(Duration::from_secs(3600)).await;
+        assert_eq!(
+            fake.posted(),
+            ["firing", "resolved"],
+            "keine Auslöse-Meldung nach „Behoben“"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resolved_before_first_attempt_drops_both() {
+        let fake = Arc::new(Fake::default());
+        let d = Dispatcher::start(fake.clone());
+        notify(&d, NoticeKind::Firing);
+        notify(&d, NoticeKind::Resolved);
+        settle(Duration::from_secs(3600)).await;
+        assert!(fake.posted().is_empty(), "{:?}", fake.posted());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resolved_waits_for_running_attempt() {
+        let fake = Arc::new(Fake {
+            hold_firing: true,
+            ..Fake::default()
+        });
+        let d = Dispatcher::start(fake.clone());
+        notify(&d, NoticeKind::Firing);
+        settle(Duration::from_secs(1)).await;
+        notify(&d, NoticeKind::Resolved);
+        settle(Duration::from_secs(5)).await;
+        assert_eq!(fake.posted(), ["firing"], "„Behoben“ wartet");
+        fake.release.notify_one();
+        settle(Duration::from_secs(1)).await;
+        assert_eq!(fake.posted(), ["firing", "resolved"]);
+
+        // Spätere Alarme sind unabhängig.
+        let message = Arc::new(alert_message(NoticeKind::Resolved, &event(Metric::Cpu), 0));
+        d.send(NoticeKind::Resolved, 8, &message, vec![webhook()]);
+        settle(Duration::from_secs(1)).await;
+        assert_eq!(fake.posted().len(), 3);
     }
 
     #[test]

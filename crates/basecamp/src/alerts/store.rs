@@ -38,8 +38,10 @@ CREATE TABLE alert_rules (
     updated_ms     INTEGER NOT NULL
 ) STRICT;
 
+-- AUTOINCREMENT auch bei Kanälen und Alarmen: Die Zustellung ordnet Meldungen je Alarm- und
+-- Kanal-ID; gelöschte Kanäle und aufgeräumte Alarme dürfen ihre IDs nicht weitergeben.
 CREATE TABLE alert_channels (
-    id            INTEGER PRIMARY KEY,
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
     name          TEXT NOT NULL,
     -- webhook | ntfy | discord | slack | gotify
     kind          TEXT NOT NULL,
@@ -57,7 +59,7 @@ CREATE TABLE alert_channels (
 -- Ein Eintrag je Alarm. Regel-Angaben werden kopiert, damit der Verlauf auch nach dem Ändern
 -- oder Löschen der Regel lesbar bleibt.
 CREATE TABLE alert_events (
-    id              INTEGER PRIMARY KEY,
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
     rule_id         INTEGER REFERENCES alert_rules (id) ON DELETE SET NULL,
     rule_name       TEXT NOT NULL,
     metric          TEXT NOT NULL,

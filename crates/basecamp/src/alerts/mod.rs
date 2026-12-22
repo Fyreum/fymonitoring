@@ -337,18 +337,7 @@ impl Alerts {
             .db
             .write(move |s| {
                 let mut engine = engine.lock().unwrap_or_else(|e| e.into_inner());
-                let tx = s.conn.transaction()?;
-                let notices = engine.tick(&tx, now)?;
-                let events = notices
-                    .iter()
-                    .filter_map(|(id, kind)| {
-                        store::event(&tx, *id)
-                            .transpose()
-                            .map(|e| e.map(|e| (e, *kind)))
-                    })
-                    .collect::<crate::store::Result<Vec<_>>>()?;
-                tx.commit()?;
-                Ok(events)
+                tick_once(&mut engine, &mut s.conn, now)
             })
             .await;
         match result {
@@ -360,4 +349,35 @@ impl Alerts {
             Err(e) => log::error(format_args!("Alarme auswerten: {e}")),
         }
     }
+}
+
+/// Ein Durchlauf der Auswertung in einer Transaktion; liefert die zu verschickenden Alarme.
+///
+/// Die Auswertung ändert ihren Zustand (Phasen, Cursor, „benachrichtigt“) schon während des
+/// Durchlaufs. Scheitert ein Schritt oder der Commit, rollt nur die Datenbank zurück – der Zustand
+/// im Speicher wird deshalb verworfen und im nächsten Durchlauf aus der Datenbank neu aufgebaut.
+/// Benachrichtigungen gibt es nur nach erfolgreichem Commit.
+pub(crate) fn tick_once(
+    engine: &mut eval::Engine,
+    conn: &mut rusqlite::Connection,
+    now: i64,
+) -> crate::store::Result<Vec<(store::AlertEvent, notify::NoticeKind)>> {
+    let result = (|| {
+        let tx = conn.transaction()?;
+        let notices = engine.tick(&tx, now)?;
+        let events = notices
+            .iter()
+            .filter_map(|(id, kind)| {
+                store::event(&tx, *id)
+                    .transpose()
+                    .map(|e| e.map(|e| (e, *kind)))
+            })
+            .collect::<crate::store::Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(events)
+    })();
+    if result.is_err() {
+        engine.reset();
+    }
+    result
 }

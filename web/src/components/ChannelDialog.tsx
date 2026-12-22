@@ -96,6 +96,16 @@ function ChannelForm({ channel, demo, onClose, onSaved }: Omit<Props, "open">) {
   const [test, setTest] = useState<TestState>({ kind: "idle" });
   const [confirmDelete, setConfirmDelete] = useState(false);
   const help = HELP[kind];
+  /**
+   * Gespeichertes Token, aber neue URL: Das Basecamp schickt das Token nicht an eine andere URL.
+   * Die gespeicherte URL ist nur gekürzt bekannt, daher zählt jede eingegebene URL als neu.
+   */
+  const tokenNeedsDecision =
+    help.token != null &&
+    channel?.hasToken === true &&
+    url.trim() !== "" &&
+    !removeToken &&
+    !token.trim();
 
   /** Token für die Anfrage: neu eingegeben, entfernt (null) oder unverändert (undefined) */
   function tokenValue(): string | null | undefined {
@@ -110,6 +120,10 @@ function ChannelForm({ channel, demo, onClose, onSaved }: Omit<Props, "open">) {
     if (!channel && !url.trim()) next.url = "Bitte die URL angeben.";
     if (help.tokenRequired && !token.trim() && (!channel?.hasToken || removeToken)) {
       next.token = "Für Gotify nötig.";
+    } else if (tokenNeedsDecision) {
+      next.token = help.tokenRequired
+        ? "Bei neuer URL das Token bitte neu eingeben."
+        : "Bei neuer URL das Token bitte neu eingeben oder das gespeicherte entfernen.";
     }
     return next;
   }
@@ -220,7 +234,9 @@ function ChannelForm({ channel, demo, onClose, onSaved }: Omit<Props, "open">) {
             error={errors.url}
             hint={
               channel
-                ? "Gespeichert und nur gekürzt angezeigt. Leer lassen, um sie zu behalten."
+                ? channel.hasToken && help.token
+                  ? "Gespeichert und nur gekürzt angezeigt. Leer lassen, um sie zu behalten – eine neue URL braucht das Token neu."
+                  : "Gespeichert und nur gekürzt angezeigt. Leer lassen, um sie zu behalten."
                 : help.url
             }
           />
@@ -231,7 +247,11 @@ function ChannelForm({ channel, demo, onClose, onSaved }: Omit<Props, "open">) {
                 type="password"
                 autoComplete="new-password"
                 placeholder={
-                  channel?.hasToken && !removeToken ? "gespeichert – leer lassen zum Behalten" : ""
+                  channel?.hasToken && !removeToken
+                    ? url.trim()
+                      ? "für die neue URL neu eingeben"
+                      : "gespeichert – leer lassen zum Behalten"
+                    : ""
                 }
                 value={token}
                 disabled={removeToken}
@@ -240,7 +260,13 @@ function ChannelForm({ channel, demo, onClose, onSaved }: Omit<Props, "open">) {
                   setTest({ kind: "idle" });
                 }}
                 error={errors.token}
-                hint={help.token}
+                hint={
+                  tokenNeedsDecision
+                    ? help.tokenRequired
+                      ? "Neue URL: Das gespeicherte Token geht nicht an eine andere Adresse – bitte neu eingeben."
+                      : "Neue URL: Das gespeicherte Token geht nicht an eine andere Adresse – bitte neu eingeben oder entfernen."
+                    : help.token
+                }
               />
               {channel?.hasToken && !help.tokenRequired && (
                 <label className="flex items-center gap-2 text-[13px] text-fg-secondary">
