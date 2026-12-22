@@ -269,6 +269,13 @@ pub fn confirm(paths: &Paths, running: Build) -> io::Result<Option<Pending>> {
 
 /// Tauscht das Binary: `fyscout` → `fyscout.prev` (Hardlink, sonst Kopie), Update vormerken,
 /// dann `fyscout.new` atomar in `fyscout` umbenennen. Es gibt keinen Moment ohne `fyscout`.
+///
+/// Das Vormerken muss vor dem Umbenennen liegen: Stürzt der Scout dazwischen ab, startet sonst
+/// ein unbestätigter Build ohne Rückfallebene. Scheitert dagegen das Umbenennen (oder schon das
+/// Vormerken), läuft der bisherige Build weiter – dann darf `fyscout.pending` nicht liegen
+/// bleiben, denn bestätigt wird nur beim Start, und bis dahin lehnte der Scout jedes weitere
+/// Update ab. `fyscout.prev` ist danach eine Kopie des laufenden Builds und bleibt: Ohne
+/// `fyscout.pending` liest es niemand, und das nächste Update ersetzt es ohnehin.
 pub fn install(paths: &Paths, build: Build) -> io::Result<()> {
     let mut tmp = paths.prev.as_os_str().to_owned();
     tmp.push(".tmp");
@@ -278,8 +285,17 @@ pub fn install(paths: &Paths, build: Build) -> io::Result<()> {
         std::fs::copy(&paths.exe, &tmp)?;
     }
     std::fs::rename(&tmp, &paths.prev)?;
-    write_pending(paths, Pending { build, attempts: 0 })?;
-    std::fs::rename(&paths.new, &paths.exe)?;
+    let swapped = write_pending(paths, Pending { build, attempts: 0 })
+        .and_then(|()| std::fs::rename(&paths.new, &paths.exe));
+    if let Err(e) = swapped {
+        if let Err(cleanup) = remove_if_exists(&paths.pending) {
+            log::error(format_args!(
+                "{} nicht entfernt: {cleanup} – weitere Updates erst nach einem Neustart",
+                paths.pending.display()
+            ));
+        }
+        return Err(e);
+    }
     if let Some(dir) = paths.exe.parent() {
         sync_dir(dir);
     }
@@ -622,6 +638,24 @@ mod tests {
                 attempts: 0
             })
         );
+    }
+
+    #[test]
+    fn failed_install_leaves_no_pending() {
+        // Ohne `fyscout.new` scheitert das Umbenennen nach dem Vormerken.
+        let (_d, paths) = dir_with(&[("fyscout", "b57")]);
+        assert!(install(&paths, Build(58)).is_err());
+        assert_eq!(read(&paths.exe), "b57", "alter Build läuft weiter");
+        assert!(!paths.pending.exists(), "sonst wären Updates blockiert");
+        assert_eq!(read_pending(&paths).unwrap(), None);
+        assert_eq!(preflight(&paths).unwrap(), Preflight::Idle);
+
+        // Der nächste Versuch gelingt.
+        std::fs::write(&paths.new, "b58").unwrap();
+        install(&paths, Build(58)).unwrap();
+        assert_eq!(read(&paths.exe), "b58");
+        assert_eq!(read(&paths.prev), "b57");
+        assert!(paths.pending.exists());
     }
 
     #[test]
