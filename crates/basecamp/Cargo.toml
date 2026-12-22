@@ -13,8 +13,8 @@ fy-sign.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
-hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
-hyper-util = { version = "0.1.22", default-features = false, features = ["tokio"] }
+hyper = { version = "1.13.1", default-features = false, features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["http1", "server", "service", "tokio"] }
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled", "cache"] }
 # Die gebaute Web-UI (web/dist) wird ins Binary eingebettet.
 rust-embed = { version = "8.14.0", default-features = false, features = ["mime-guess"] }
@@ -32,3 +32,5 @@ rustls = { version = "0.23.49", default-features = false, features = ["tls12"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# AsyncReadExt/AsyncWriteExt für Tests mit rohen Verbindungen
+tokio = { version = "1.55.0", default-features = false, features = ["io-util"] }

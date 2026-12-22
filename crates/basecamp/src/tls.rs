@@ -5,9 +5,9 @@
 //! - [`WebTls::watch`] liest die Dateien alle [`RELOAD_INTERVAL`] (und auf SIGHUP) und
 //!   übernimmt geänderte ohne Neustart. Ist das neue Paar unvollständig oder passt der
 //!   Schlüssel nicht, bleibt das bisherige aktiv – certbot ersetzt die Dateien nacheinander.
-//! - Der Handshake läuft je Verbindung in einem eigenen Task; langsame Clients halten so die
-//!   Annahme neuer Verbindungen nicht auf. [`TlsListener`] reicht fertige Verbindungen samt
-//!   Absenderadresse an `axum::serve` weiter (`ConnectInfo<SocketAddr>` bleibt erhalten).
+//! - Der Handshake ([`handshake`]) läuft je Verbindung in einem eigenen Task; langsame Clients
+//!   halten so die Annahme neuer Verbindungen nicht auf. Annahme, Fristen und Verbindungslimit
+//!   regelt `server.rs` für HTTP und HTTPS gleichermaßen.
 //! - Wer per HTTP auf den HTTPS-Port kommt, bekommt eine Weiterleitung auf `https://`.
 
 use std::io;
@@ -18,7 +18,6 @@ use std::time::Duration;
 
 use axum::http::{HeaderValue, header};
 use axum::response::Response;
-use axum::serve::Listener;
 use fy_protocol::Fingerprint;
 use fy_tls::rustls;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
@@ -28,8 +27,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 use rustls::{DigitallySignedStruct, ServerConfig, SignatureScheme};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Semaphore, mpsc};
+use tokio::net::TcpStream;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
@@ -43,9 +41,6 @@ pub const WEB_KEY_FILE: &str = "web-key.pem";
 
 /// So oft wird geprüft, ob sich Zertifikat oder Schlüssel geändert haben.
 pub const RELOAD_INTERVAL: Duration = Duration::from_secs(30);
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Mehr gleichzeitige Handshakes werden abgewiesen (Schutz vor Verbindungsfluten).
-const MAX_HANDSHAKES: usize = 256;
 /// Größe des Anfragekopfs, den die HTTP→HTTPS-Weiterleitung höchstens liest.
 const MAX_PLAIN_HEAD: usize = 8192;
 /// Ein Jahr; ohne `includeSubDomains`, das Basecamp kennt nur seinen eigenen Namen.
@@ -276,93 +271,12 @@ pub async fn strict_transport_security(mut response: Response) -> Response {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Listener
-
-type Connection = (TlsStream<TcpStream>, SocketAddr);
-
-/// HTTPS-Listener für `axum::serve`. Mit `.tap_io(|_| {})` (axum `ListenerExt`) bekommt er
-/// die `Connected`-Implementierung für `SocketAddr`, die `ConnectInfo` braucht.
-pub struct TlsListener {
-    connections: mpsc::Receiver<Connection>,
-    local_addr: SocketAddr,
-}
-
-impl TlsListener {
-    /// Nimmt Verbindungen in einem eigenen Task an, bis der Listener verworfen wird
-    /// (`axum::serve` tut das beim geordneten Herunterfahren).
-    pub fn new(tcp: TcpListener, acceptor: TlsAcceptor) -> io::Result<Self> {
-        let local_addr = tcp.local_addr()?;
-        let (tx, rx) = mpsc::channel(64);
-        tokio::spawn(accept_loop(tcp, acceptor, tx));
-        Ok(TlsListener {
-            connections: rx,
-            local_addr,
-        })
-    }
-}
-
-impl Listener for TlsListener {
-    type Io = TlsStream<TcpStream>;
-    type Addr = SocketAddr;
-
-    async fn accept(&mut self) -> Connection {
-        match self.connections.recv().await {
-            Some(connection) => connection,
-            // Der Annahme-Task endet nur, wenn der Listener verworfen wird.
-            None => std::future::pending().await,
-        }
-    }
-
-    fn local_addr(&self) -> io::Result<SocketAddr> {
-        Ok(self.local_addr)
-    }
-}
-
-async fn accept_loop(tcp: TcpListener, acceptor: TlsAcceptor, tx: mpsc::Sender<Connection>) {
-    let handshakes = Arc::new(Semaphore::new(MAX_HANDSHAKES));
-    loop {
-        let (stream, peer) = tokio::select! {
-            () = tx.closed() => return,
-            accepted = tcp.accept() => match accepted {
-                Ok(accepted) => accepted,
-                Err(e) if is_connection_error(&e) => continue,
-                Err(e) => {
-                    // z. B. zu viele offene Dateien: kurz warten, statt die CPU zu belasten.
-                    log::error(format_args!("Verbindung annehmen fehlgeschlagen: {e}"));
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                    continue;
-                }
-            },
-        };
-        let Ok(permit) = handshakes.clone().try_acquire_owned() else {
-            continue;
-        };
-        let (acceptor, tx) = (acceptor.clone(), tx.clone());
-        tokio::spawn(async move {
-            let _ = stream.set_nodelay(true);
-            let handshake = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(stream, &acceptor));
-            let connection = handshake.await.ok().flatten();
-            drop(permit);
-            if let Some(tls) = connection {
-                let _ = tx.send((tls, peer)).await;
-            }
-        });
-    }
-}
-
-fn is_connection_error(e: &io::Error) -> bool {
-    matches!(
-        e.kind(),
-        io::ErrorKind::ConnectionRefused
-            | io::ErrorKind::ConnectionAborted
-            | io::ErrorKind::ConnectionReset
-    )
-}
+// Verbindungen (angenommen und begrenzt in `server.rs`)
 
 /// TLS-Handshake; beginnt die Verbindung nicht mit einem TLS-Record, ist es Klartext-HTTP.
 /// Fehlgeschlagene Handshakes (z. B. Browser, die dem Zertifikat nicht trauen) sind normal
 /// und werden nicht geloggt.
-async fn handshake(stream: TcpStream, acceptor: &TlsAcceptor) -> Option<TlsStream<TcpStream>> {
+pub async fn handshake(stream: TcpStream, acceptor: &TlsAcceptor) -> Option<TlsStream<TcpStream>> {
     const TLS_HANDSHAKE_RECORD: u8 = 0x16;
     let mut first = [0u8; 1];
     match stream.peek(&mut first).await {
@@ -458,6 +372,18 @@ pub fn healthcheck_stream(
     Ok(rustls::StreamOwned::new(connection, tcp))
 }
 
+/// Client-Konfiguration für Tests, die jedes Server-Zertifikat akzeptiert.
+#[cfg(test)]
+pub fn test_client_config() -> rustls::ClientConfig {
+    let provider = fy_tls::crypto_provider();
+    rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyServerCert(provider)))
+        .with_no_client_auth()
+}
+
 /// Akzeptiert jedes Zertifikat; die Handshake-Signatur wird trotzdem geprüft.
 #[derive(Debug)]
 struct AnyServerCert(Arc<CryptoProvider>);
@@ -513,11 +439,11 @@ mod tests {
     use axum::Router;
     use axum::extract::ConnectInfo;
     use axum::routing::get;
-    use axum::serve::ListenerExt;
     use http_body_util::{BodyExt, Empty};
     use hyper::body::Bytes;
     use hyper_util::rt::TokioIo;
     use std::io::{Read, Write};
+    use tokio::net::TcpListener;
 
     /// Selbstsigniertes Paar in `dir` mit eigenen Dateinamen.
     fn generate(dir: &Path, cert: &str, key: &str) -> Fingerprint {
@@ -644,20 +570,16 @@ mod tests {
             .layer(axum::middleware::map_response(strict_transport_security));
         let tcp = TcpListener::bind(listen()).await.unwrap();
         let addr = tcp.local_addr().unwrap();
-        let listener = TlsListener::new(tcp, tls.acceptor())
-            .unwrap()
-            .tap_io(|_| {});
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-        let server = tokio::spawn(
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            )
-            .with_graceful_shutdown(async {
+        let server = tokio::spawn(crate::server::serve(
+            tcp,
+            Some(tls.acceptor()),
+            app,
+            crate::server::LIMITS,
+            async {
                 let _ = stopped.await;
-            })
-            .into_future(),
-        );
+            },
+        ));
 
         // HTTPS: Antwort mit Absenderadresse und HSTS; Zertifikat ist das erste Paar.
         let (status, headers, body, cert) = https_get(addr, "/peer").await;
@@ -720,20 +642,14 @@ mod tests {
         assert!(check.starts_with("HTTP/1.0 200"), "{check}");
 
         stop.send(()).unwrap();
-        server.await.unwrap().unwrap();
+        server.await.unwrap();
     }
 
     async fn https_get(
         addr: SocketAddr,
         path: &str,
     ) -> (u16, axum::http::HeaderMap, String, Fingerprint) {
-        let provider = fy_tls::crypto_provider();
-        let config = rustls::ClientConfig::builder_with_provider(provider.clone())
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(AnyServerCert(provider)))
-            .with_no_client_auth();
+        let config = test_client_config();
         let tcp = TcpStream::connect(addr).await.unwrap();
         let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
             .connect(ServerName::try_from("localhost").unwrap(), tcp)
