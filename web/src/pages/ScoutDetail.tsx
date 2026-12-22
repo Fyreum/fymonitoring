@@ -37,7 +37,15 @@ import {
 } from "../components/UPlotChart";
 import { api } from "../data/api";
 import type { Mode } from "../data/basecamp";
-import { diskPct, lastValue, scoutStatus, THRESHOLDS, type ScoutDetail } from "../data/model";
+import { useCurrentFleet } from "../data/fleetContext";
+import {
+  diskPct,
+  lastValue,
+  scoutStatus,
+  THRESHOLDS,
+  type ScoutDetail,
+  type Values,
+} from "../data/model";
 import { RANGE_OPTIONS, RANGES, type Range } from "../data/ranges";
 import { useScoutDetail } from "../data/useScoutDetail";
 import { errorText } from "../data/validation";
@@ -53,8 +61,8 @@ import {
 } from "../format";
 import { Link, navigate, paths, useBackTarget, type BackTarget } from "../router";
 
-/** Ohne Herkunft (direkter Aufruf) führt der Zurück-Link zur Scout-Verwaltung. */
-const BACK_DEFAULT: BackTarget = { to: paths.scouts(), label: "Scouts" };
+/** Ohne Herkunft (Seitenleiste, direkter Aufruf) führt der Zurück-Link zur Übersicht. */
+const BACK_DEFAULT: BackTarget = { to: paths.overview(), label: "Übersicht" };
 
 interface Props {
   mode: Mode;
@@ -65,6 +73,7 @@ interface Props {
 
 export function ScoutDetailPage({ mode, id, range, onRangeChange }: Props) {
   const { state, error, refresh } = useScoutDetail(mode, id, RANGES[range].seconds);
+  const fleet = useCurrentFleet();
   const name = state.status === "ready" ? state.detail.scout.name : null;
 
   useEffect(() => {
@@ -86,7 +95,10 @@ export function ScoutDetailPage({ mode, id, range, onRangeChange }: Props) {
           loadError={error}
           range={range}
           onRangeChange={onRangeChange}
-          onChanged={refresh}
+          onChanged={() => {
+            refresh();
+            fleet.refresh();
+          }}
         />
       )}
     </>
@@ -111,7 +123,8 @@ function NotFound() {
     <Card className="mt-4 flex flex-col items-start gap-2">
       <h1 className="text-[17px] font-semibold">Scout nicht gefunden</h1>
       <p className="text-sm text-fg-secondary">
-        Vielleicht wurde er inzwischen entfernt. Alle eingetragenen Scouts stehen unter „Scouts“.
+        Vielleicht wurde er inzwischen entfernt. Alle eingetragenen Scouts stehen in der
+        Seitenleiste.
       </p>
     </Card>
   );
@@ -171,7 +184,12 @@ function DetailView({
   onChanged: () => void;
 }) {
   const { scout, series, latest } = detail;
-  const status = scoutStatus(scout, nowMs);
+  // Status und aktuelle Werte wie in der Seitenleiste: bei langen Zeiträumen ist der letzte Punkt
+  // der Kurve ein Mittel über Stunden oder Tage.
+  const { rows } = useCurrentFleet();
+  const row = rows.find((r) => r.scout.id === scout.id);
+  const now = row?.scout ?? scout;
+  const status = row?.status ?? scoutStatus(scout, nowMs);
   const demo = mode.kind === "demo";
   const [dialog, setDialog] = useState<"edit" | "remove" | null>(null);
   const back = useBackTarget(BACK_DEFAULT);
@@ -205,14 +223,16 @@ function DetailView({
   }, [series, latest, scout.cores, range]);
 
   const rangeLabel = RANGES[range].label;
-  const memPct = lastValue(series.mem);
+  const memPct = lastValue(now.series.mem);
+  /** Aktueller Wert einer Reihe; offline unbekannt statt veraltet */
+  const live = (values: Values) => (status === "offline" ? null : lastValue(values));
 
   return (
     <>
       <header className="mt-1 mb-2 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <StatusBadge status={status} />
-          <h1 className="mt-2 truncate text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[28px]">
+          <h1 className="mt-2 truncate text-2xl leading-tight font-semibold tracking-[-0.02em]">
             {scout.name}
           </h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 font-mono text-xs text-fg-muted">
@@ -262,11 +282,11 @@ function DetailView({
         onChanged={onChanged}
       />
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 @4xl:grid-cols-4">
         <KpiTile
           label="CPU"
           icon={Cpu}
-          value={formatPct(lastValue(series.cpu))}
+          value={formatPct(lastValue(now.series.cpu))}
           hint={scout.cores ? `${scout.cores} Kerne` : "Kerne unbekannt"}
           spark={{ makeOptions: cpuSpark, data: charts.cpu }}
         />
@@ -275,7 +295,7 @@ function DetailView({
           icon={MemoryStick}
           value={formatPct(memPct)}
           hint={
-            latest
+            latest && status !== "offline"
               ? `${formatBytes(latest.memUsedBytes)} / ${formatBytes(latest.memTotalBytes)}`
               : "keine Daten"
           }
@@ -284,19 +304,15 @@ function DetailView({
         <KpiTile
           label="Load"
           icon={Gauge}
-          value={formatNumber(lastValue(series.load1), 2)}
+          value={formatNumber(live(series.load1), 2)}
           hint={scout.cores ? `1 Min. · ${scout.cores} Kerne` : "1 Min."}
           spark={{ makeOptions: loadSpark, data: [series.t, series.load1] }}
         />
         <KpiTile
           label="Netzwerk"
           icon={Network}
-          value={
-            <span className="text-[22px] sm:text-[26px]">
-              ↓ {formatRate(lastValue(series.netRx))}
-            </span>
-          }
-          hint={`↑ ${formatRate(lastValue(series.netTx))} gesendet`}
+          value={<span className="text-lg @2xl:text-2xl">↓ {formatRate(live(series.netRx))}</span>}
+          hint={`↑ ${formatRate(live(series.netTx))} gesendet`}
           spark={{ makeOptions: netSpark, data: [series.t, series.netRx] }}
         />
       </div>
@@ -311,7 +327,7 @@ function DetailView({
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 @4xl:grid-cols-2">
         <TimeSeriesCard
           title="CPU-Auslastung"
           subtitle={charts.cpuSeries.length > 1 ? `Mittel und Spitzen, ${rangeLabel}` : rangeLabel}
@@ -527,11 +543,11 @@ function Details({ detail, nowMs }: { detail: ScoutDetail; nowMs: number }) {
   return (
     <Card className="flex flex-col gap-4">
       <CardHeader title="Details" />
-      <dl className="grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2 xl:grid-cols-3">
+      <dl className="grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2 @6xl:grid-cols-3">
         {rows.map(([label, value]) => (
           <div
             key={label}
-            className={`flex min-w-0 flex-col gap-0.5 ${label === "Fingerprint" ? "sm:col-span-2 xl:col-span-3" : ""}`}
+            className={`flex min-w-0 flex-col gap-0.5 ${label === "Fingerprint" ? "sm:col-span-2 @6xl:col-span-3" : ""}`}
           >
             <dt className="text-xs text-fg-muted">{label}</dt>
             <dd className="min-w-0 text-fg">{value}</dd>

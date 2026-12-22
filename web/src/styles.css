@@ -126,8 +126,9 @@
   }
 }
 
-/* Hintergrund nicht mitscrollen, solange ein modaler Dialog offen ist */
-html:has(dialog[open]:modal) {
+/* Hintergrund nicht mitscrollen, solange ein modaler Dialog oder die Schublade offen ist */
+html:has(dialog[open]:modal),
+html:has(#sidebar:popover-open) {
   overflow: hidden;
 }
 

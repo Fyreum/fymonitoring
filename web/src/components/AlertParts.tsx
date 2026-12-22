@@ -1,9 +1,9 @@
 import {
   AlertTriangle,
   BellOff,
-  BellRing,
   Check,
-  ChevronRight,
+  CheckCheck,
+  CircleCheck,
   LoaderCircle,
   OctagonAlert,
 } from "lucide-react";
@@ -22,10 +22,12 @@ import {
 import { demoAlerts } from "../data/alertsMock";
 import type { Mode } from "../data/basecamp";
 import { useActiveAlerts } from "../data/useAlerts";
+import { useNow } from "../data/useNow";
 import { usePolling } from "../data/usePolling";
 import { errorText } from "../data/validation";
 import { formatDateTime } from "../format";
 import { Link, paths } from "../router";
+import { ALERT_BOX_ID } from "../shell";
 import { Button, Card, CardHeader } from "./ui";
 
 const SEVERITY: Record<Severity, { label: string; badge: string; dot: string; tile: string }> = {
@@ -81,17 +83,17 @@ function SeverityTile({ severity }: { severity: Severity }) {
   );
 }
 
-/** Zählt laufende Alarme für die Navigation; ohne Alarme nichts. */
-export function AlertCountBadge({ corner = false }: { corner?: boolean }) {
+/** Zahl der laufenden Alarme an der Glocke; ohne Alarme nichts. Der Button nennt sie im Namen. */
+export function AlertCountBadge() {
   const { alerts } = useActiveAlerts();
   if (alerts.length === 0) return null;
   const critical = alerts.some((a) => a.severity === "critical");
   return (
     <span
-      className={`grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 font-mono text-[11px] leading-none font-semibold tabular-nums ${
+      aria-hidden="true"
+      className={`absolute -top-0.5 left-[calc(50%+2px)] grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 font-mono text-[11px] leading-none font-semibold tabular-nums ring-2 ring-bg ${
         critical ? "bg-danger text-white" : "bg-warning text-black"
-      } ${corner ? "absolute -top-1.5 left-[calc(50%+4px)]" : "ml-2"}`}
-      aria-label={`${alerts.length} aktive Alarme`}
+      }`}
     >
       {alerts.length > 99 ? "99+" : alerts.length}
     </span>
@@ -137,9 +139,17 @@ interface ListProps {
   demo: boolean;
   /** Scout-Namen verlinken (nicht auf der Detailseite des Scouts selbst) */
   showScout?: boolean;
+  /** Für schmale Flächen (Alertbox, Übersicht): eine Zeile weniger, „Bestätigen“ als Icon */
+  compact?: boolean;
 }
 
-export function ActiveAlertList({ alerts, nowMs, demo, showScout = true }: ListProps) {
+export function ActiveAlertList({
+  alerts,
+  nowMs,
+  demo,
+  showScout = true,
+  compact = false,
+}: ListProps) {
   const { toggle, busy, error } = useAcknowledge(demo);
   return (
     <>
@@ -147,6 +157,17 @@ export function ActiveAlertList({ alerts, nowMs, demo, showScout = true }: ListP
       <ul className="flex flex-col">
         {alerts.map((a) => {
           const acked = a.acknowledgedMs != null;
+          if (compact) {
+            return (
+              <CompactAlert
+                key={a.id}
+                alert={a}
+                nowMs={nowMs}
+                busy={busy === a.id}
+                onToggle={() => toggle(a)}
+              />
+            );
+          }
           return (
             <li
               key={a.id}
@@ -218,41 +239,110 @@ export function ActiveAlertList({ alerts, nowMs, demo, showScout = true }: ListP
   );
 }
 
-/** Kompakter Hinweis auf der Übersicht; ohne laufende Alarme nichts. */
-export function ActiveAlertsBanner() {
-  const { alerts } = useActiveAlerts();
-  if (alerts.length === 0) return null;
-  const critical = alerts.filter((a) => a.severity === "critical").length;
-  const shown = alerts.slice(0, 3);
+function CompactAlert({
+  alert: a,
+  nowMs,
+  busy,
+  onToggle,
+}: {
+  alert: Alert;
+  nowMs: number;
+  busy: boolean;
+  onToggle: () => void;
+}) {
+  const acked = a.acknowledgedMs != null;
+  const action = acked ? "Bestätigung zurücknehmen" : "Bestätigen";
+  const Icon = busy ? LoaderCircle : acked ? CheckCheck : Check;
   return (
-    <Link
-      to={paths.alerts()}
-      className={`group flex items-center gap-3 rounded-tile px-4 py-3 transition-colors duration-150 ${
-        critical > 0 ? "bg-danger/10 hover:bg-danger/15" : "bg-warning/12 hover:bg-warning/20"
-      }`}
-    >
-      <BellRing
-        className={`size-5 shrink-0 ${critical > 0 ? "text-danger-fg" : "text-warning-fg"}`}
-        strokeWidth={1.75}
-        aria-hidden="true"
-      />
+    <li className="flex items-start gap-3 border-t border-border py-3 first:border-t-0 first:pt-0 last:pb-0">
+      <SeverityTile severity={a.severity} />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-fg">
-          {alerts.length === 1 ? "1 aktiver Alarm" : `${alerts.length} aktive Alarme`}
-          {critical > 0 && (
-            <span className="font-normal text-danger-fg"> · {critical} kritisch</span>
-          )}
+          <span className="sr-only">{SEVERITY[a.severity].label}: </span>
+          <Link to={paths.scout(a.scoutId)} className="hover:underline">
+            {a.scoutName}
+          </Link>
+          <span className="text-fg-muted"> · </span>
+          {alertTitle(a)}
         </p>
-        <p className="mt-0.5 truncate text-[13px] text-fg-secondary">
-          {shown.map((a) => `${a.scoutName}: ${alertTitle(a)}`).join(" · ")}
-          {alerts.length > shown.length && ` · +${alerts.length - shown.length}`}
+        <p className="mt-0.5 truncate text-[13px] text-fg-secondary" title={alertValueText(a)}>
+          {alertValueText(a)}
+        </p>
+        <p className="mt-0.5 truncate text-xs text-fg-muted" title={`Regel „${a.ruleName}“`}>
+          seit {formatSpan(nowMs - a.startedMs)}
+          {acked && <> · bestätigt{a.acknowledgedBy && ` von ${a.acknowledgedBy}`}</>}
         </p>
       </div>
-      <span className="hidden shrink-0 items-center gap-1 text-sm font-medium text-fg-secondary group-hover:text-fg sm:inline-flex">
-        Alle Alarme
-      </span>
-      <ChevronRight className="size-4 shrink-0 text-fg-muted" aria-hidden="true" />
-    </Link>
+      <button
+        type="button"
+        onClick={onToggle}
+        disabled={busy}
+        aria-label={`${action}: ${a.scoutName}, ${alertTitle(a)}`}
+        title={action}
+        className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors duration-150 hover:bg-surface-hover disabled:opacity-50 ${
+          acked ? "text-success-fg" : "bg-surface-raised text-fg-secondary hover:text-fg"
+        }`}
+      >
+        <Icon className={`size-4 ${busy ? "animate-spin" : ""}`} aria-hidden="true" />
+      </button>
+    </li>
+  );
+}
+
+const OVERVIEW_ALERTS = 4;
+
+/** Die wichtigsten laufenden Alarme auf der Übersicht; alle stehen in der Alertbox. */
+export function ActiveAlertsCard({ demo }: { demo: boolean }) {
+  const { alerts, source } = useActiveAlerts();
+  const nowMs = useNow(alerts);
+  const critical = alerts.filter((a) => a.severity === "critical").length;
+  return (
+    <Card className="flex h-full flex-col gap-4">
+      <CardHeader
+        title="Aktive Alarme"
+        subtitle={
+          alerts.length === 0 ? undefined : (
+            <>
+              {alerts.length} aktiv
+              {critical > 0 && <span className="text-danger-fg"> · {critical} kritisch</span>}
+            </>
+          )
+        }
+        actions={alerts.length > OVERVIEW_ALERTS && <AllAlertsButton />}
+      />
+      {alerts.length === 0 ? (
+        <p className="flex items-center gap-2 text-sm text-fg-secondary">
+          {source === "loading" ? (
+            "Lade …"
+          ) : (
+            <>
+              <CircleCheck className="size-4 text-success-fg" aria-hidden="true" />
+              Keine aktiven Alarme.
+            </>
+          )}
+        </p>
+      ) : (
+        <ActiveAlertList
+          alerts={alerts.slice(0, OVERVIEW_ALERTS)}
+          nowMs={nowMs}
+          demo={demo}
+          compact
+        />
+      )}
+    </Card>
+  );
+}
+
+/** Öffnet die Alertbox der Seitenleiste */
+function AllAlertsButton() {
+  return (
+    <button
+      type="button"
+      popoverTarget={ALERT_BOX_ID}
+      className="text-[13px] font-medium text-link hover:underline"
+    >
+      Alle Alarme
+    </button>
   );
 }
 
@@ -273,11 +363,7 @@ export function ScoutActiveAlerts({
     <Card className="flex flex-col gap-4">
       <CardHeader
         title={mine.length === 1 ? "1 aktiver Alarm" : `${mine.length} aktive Alarme`}
-        actions={
-          <Link to={paths.alerts()} className="text-[13px] font-medium text-link hover:underline">
-            Alle Alarme
-          </Link>
-        }
+        actions={<AllAlertsButton />}
       />
       <ActiveAlertList alerts={mine} nowMs={nowMs} demo={demo} showScout={false} />
     </Card>

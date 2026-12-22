@@ -1,7 +1,7 @@
 import { AlertTriangle, Clock, LoaderCircle } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 
-import { LogoMark, ThemeSwitch } from "../components/Navigation";
+import { LogoMark, ThemeSwitch } from "../components/Sidebar";
 import { Button, Card, Notice, TextField } from "../components/ui";
 import { api, ApiError, type ApiUser } from "../data/api";
 import type { SignedOutReason } from "../data/basecamp";

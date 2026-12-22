@@ -1,3 +1,5 @@
+// Abschnitte des Einstellungen-Dialogs: Konto, Sitzungen, Konten, Basecamp.
+
 import {
   AlertTriangle,
   Check,
@@ -6,17 +8,10 @@ import {
   LogOut,
   Minus,
   Monitor,
-  Moon,
-  Palette,
   Plus,
-  Server,
   Smartphone,
-  Sun,
   Terminal,
   Trash2,
-  User,
-  Users,
-  type LucideIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -26,117 +21,15 @@ import {
   DEMO_HINT,
   DeleteAccountDialog,
   ResetPasswordDialog,
-} from "../components/AccountDialogs";
-import { Button, Card, CardHeader, CommandBlock, Notice, Segmented } from "../components/ui";
-import { api, type ApiAccount, type ApiSessionEntry, type ApiUser } from "../data/api";
-import type { Mode } from "../data/basecamp";
-import { DEMO_USER } from "../data/mockSettings";
-import { describeUserAgent, useSettings, type SettingsData } from "../data/useSettings";
+} from "./AccountDialogs";
+import { api, type ApiAccount, type ApiSessionEntry } from "../data/api";
+import { describeUserAgent, type SettingsData } from "../data/useSettings";
 import { errorText } from "../data/validation";
 import { formatBytes, formatDate, formatDateTime, formatDuration, formatRelative } from "../format";
-import { useTheme, type ThemePreference } from "../theme";
+import { Button, CardHeader, CommandBlock, Notice } from "./ui";
 
-interface Props {
-  mode: Mode;
-  /** Angemeldetes Konto; null im Demo-Modus */
-  user: ApiUser | null;
-  onSignOut: () => Promise<void>;
-}
-
-const SECTIONS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "konto", label: "Konto", icon: User },
-  { id: "sitzungen", label: "Sitzungen", icon: Monitor },
-  { id: "konten", label: "Konten", icon: Users },
-  { id: "basecamp", label: "Basecamp", icon: Server },
-  { id: "darstellung", label: "Darstellung", icon: Palette },
-];
-
-export function SettingsPage({ mode, user, onSignOut }: Props) {
-  const { state, refresh } = useSettings(mode);
-  const demo = mode.kind === "demo";
-  const userName = user?.name ?? DEMO_USER.name;
-
-  return (
-    <>
-      <div className="mb-2">
-        <p className="eyebrow">
-          Angemeldet als {userName}
-          {demo && " · Demo-Daten"}
-        </p>
-        <h1 className="mt-2 text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[28px]">
-          Einstellungen
-        </h1>
-      </div>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
-        <nav aria-label="Abschnitte" className="hidden lg:block">
-          <ul className="sticky top-[84px] flex flex-col gap-0.5">
-            {SECTIONS.map(({ id, label, icon: Icon }) => (
-              <li key={id}>
-                <a
-                  href={`#${id}`}
-                  className="flex h-9 items-center gap-2.5 rounded-full px-3.5 text-sm font-medium text-fg-secondary transition-colors duration-150 hover:bg-surface-hover hover:text-fg"
-                >
-                  <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                  {label}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </nav>
-
-        <div className="flex max-w-[880px] min-w-0 flex-col gap-3 sm:gap-4">
-          {state.status === "loading" && (
-            <p className="py-16 text-center text-sm text-fg-secondary">Lade Einstellungen …</p>
-          )}
-          {state.status === "error" && (
-            <Notice tone="danger" icon={AlertTriangle}>
-              Einstellungen konnten nicht geladen werden: {state.error}
-            </Notice>
-          )}
-          {state.status === "ready" && (
-            <>
-              <AccountSection data={state.data} userName={userName} demo={demo} />
-              <SessionsSection
-                data={state.data}
-                demo={demo}
-                onSignOut={onSignOut}
-                onChanged={refresh}
-              />
-              <AccountsSection
-                data={state.data}
-                userName={userName}
-                demo={demo}
-                onChanged={refresh}
-              />
-              <BasecampSection data={state.data} />
-            </>
-          )}
-          <AppearanceSection />
-        </div>
-      </div>
-    </>
-  );
-}
-
-function Section({
-  id,
-  children,
-  className = "",
-}: {
-  id: string;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <Card id={id} aria-labelledby={`${id}-title`} className={`scroll-mt-24 ${className}`}>
-      {children}
-    </Card>
-  );
-}
-
-function SectionTitle({ id, title }: { id: string; title: string }) {
-  return <span id={`${id}-title`}>{title}</span>;
+function Section({ children, className = "gap-4" }: { children: ReactNode; className?: string }) {
+  return <section className={`flex min-w-0 flex-col ${className}`}>{children}</section>;
 }
 
 type Fact = [label: string, value: ReactNode, hint?: ReactNode];
@@ -194,7 +87,7 @@ function ConfigKey({ name }: { name: string }) {
 // ---------------------------------------------------------------------------------------------
 // Konto
 
-function AccountSection({
+export function AccountSection({
   data,
   userName,
   demo,
@@ -206,9 +99,9 @@ function AccountSection({
   const [open, setOpen] = useState(false);
   const me = data.accounts.find((a) => a.current);
   return (
-    <Section id="konto" className="flex flex-col gap-5">
+    <Section className="gap-5">
       <CardHeader
-        title={<SectionTitle id="konto" title="Konto" />}
+        title="Konto"
         subtitle="Name und Passwort des angemeldeten Kontos."
         actions={
           <Button compact onClick={() => setOpen(true)}>
@@ -250,7 +143,7 @@ function AccountSection({
 
 type Feedback = { tone: "info" | "danger"; text: string } | null;
 
-function SessionsSection({
+export function SessionsSection({
   data,
   demo,
   onSignOut,
@@ -301,9 +194,9 @@ function SessionsSection({
     });
 
   return (
-    <Section id="sitzungen" className="flex flex-col gap-4">
+    <Section>
       <CardHeader
-        title={<SectionTitle id="sitzungen" title="Sitzungen" />}
+        title="Sitzungen"
         subtitle="Wo dieses Konto angemeldet ist. Ohne Aktivität enden Sitzungen nach 30 Tagen."
         actions={
           <Button compact onClick={endOthers} disabled={others === 0 || busy != null}>
@@ -320,7 +213,7 @@ function SessionsSection({
           {feedback.text}
         </Notice>
       )}
-      <ul className="-mx-4 flex flex-col sm:-mx-5">
+      <ul className="flex flex-col">
         {data.sessions.map((s) => (
           <SessionRow
             key={s.id}
@@ -352,7 +245,7 @@ function SessionRow({
   const agent = describeUserAgent(s.user_agent);
   const Icon = s.user_agent?.startsWith("curl/") ? Terminal : agent.mobile ? Smartphone : Monitor;
   return (
-    <li className="flex items-center gap-3 border-t border-border px-4 py-3 sm:px-5">
+    <li className="flex items-center gap-3 border-t border-border py-3">
       <span className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-raised text-fg-secondary">
         <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
       </span>
@@ -399,7 +292,7 @@ function SessionRow({
 // ---------------------------------------------------------------------------------------------
 // Konten
 
-function AccountsSection({
+export function AccountsSection({
   data,
   userName,
   demo,
@@ -414,9 +307,9 @@ function AccountsSection({
   const [resetting, setResetting] = useState<ApiAccount | null>(null);
   const [deleting, setDeleting] = useState<ApiAccount | null>(null);
   return (
-    <Section id="konten" className="flex flex-col gap-4">
+    <Section>
       <CardHeader
-        title={<SectionTitle id="konten" title="Konten" />}
+        title="Konten"
         subtitle="Alle Konten haben dieselben Rechte. Das eigene Konto kann nur ein anderes löschen."
         actions={
           <Button compact onClick={() => setAdding(true)}>
@@ -425,7 +318,7 @@ function AccountsSection({
           </Button>
         }
       />
-      <ul className="-mx-4 flex flex-col sm:-mx-5">
+      <ul className="flex flex-col">
         {data.accounts.map((account) => (
           <AccountRow
             key={account.name}
@@ -481,7 +374,7 @@ function AccountRow({
   const sessions =
     a.sessions === 0 ? "keine Sitzung" : a.sessions === 1 ? "1 Sitzung" : `${a.sessions} Sitzungen`;
   return (
-    <li className="flex items-center gap-3 border-t border-border px-4 py-3 sm:px-5">
+    <li className="flex items-center gap-3 border-t border-border py-3">
       <span
         className="grid size-9 shrink-0 place-items-center rounded-full bg-surface-raised text-sm font-semibold"
         aria-hidden="true"
@@ -540,14 +433,14 @@ function AccountRow({
 // ---------------------------------------------------------------------------------------------
 // Basecamp
 
-function BasecampSection({ data }: { data: SettingsData }) {
+export function BasecampSection({ data }: { data: SettingsData }) {
   const { info, config } = data;
   const available = new Set(info.scout_targets);
   const signed = new Map(info.scout_releases.map((r) => [r.target, r.build]));
   return (
-    <Section id="basecamp" className="flex flex-col gap-5">
+    <Section className="gap-5">
       <CardHeader
-        title={<SectionTitle id="basecamp" title="Basecamp" />}
+        title="Basecamp"
         subtitle={
           config.config_file ? (
             <>
@@ -662,45 +555,6 @@ function BasecampSection({ data }: { data: SettingsData }) {
         </ul>
       </div>
     </Section>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
-// Darstellung
-
-function AppearanceSection() {
-  const { preference, setPreference } = useTheme();
-  return (
-    <Section id="darstellung" className="flex flex-col gap-4">
-      <CardHeader title={<SectionTitle id="darstellung" title="Darstellung" />} />
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-sm font-medium">Farbschema</p>
-          <p className="mt-0.5 text-[13px] text-fg-secondary">
-            „Auto“ folgt dem Betriebssystem. Gilt für diesen Browser.
-          </p>
-        </div>
-        <Segmented<ThemePreference>
-          label="Farbschema"
-          value={preference}
-          onChange={setPreference}
-          options={[
-            { value: "auto", label: <ThemeOption icon={Monitor}>Auto</ThemeOption> },
-            { value: "light", label: <ThemeOption icon={Sun}>Hell</ThemeOption> },
-            { value: "dark", label: <ThemeOption icon={Moon}>Dunkel</ThemeOption> },
-          ]}
-        />
-      </div>
-    </Section>
-  );
-}
-
-function ThemeOption({ icon: Icon, children }: { icon: LucideIcon; children: ReactNode }) {
-  return (
-    <>
-      <Icon className="size-4" aria-hidden="true" />
-      {children}
-    </>
   );
 }
 

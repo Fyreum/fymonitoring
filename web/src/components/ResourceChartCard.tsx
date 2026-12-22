@@ -46,7 +46,7 @@ export function ResourceChartCard({ scouts, rangeLabel }: Props) {
   }, [shown, metric]);
 
   return (
-    <Card className="flex min-w-0 flex-col gap-4">
+    <Card className="flex h-full min-w-0 flex-col gap-4">
       <CardHeader
         title={METRIC_LABEL[metric]}
         subtitle={
@@ -70,9 +70,7 @@ export function ResourceChartCard({ scouts, rangeLabel }: Props) {
       {shown.length > 0 ? (
         <UPlotChart makeOptions={makeOptions} data={data} height={240} />
       ) : (
-        <p className="py-16 text-center text-sm text-fg-secondary">
-          Keine Scouts für diesen Filter.
-        </p>
+        <p className="py-16 text-center text-sm text-fg-secondary">Noch keine Messwerte.</p>
       )}
     </Card>
   );

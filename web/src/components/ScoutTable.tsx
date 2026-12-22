@@ -1,9 +1,10 @@
 // Sortierbare Scout-Tabelle der Seite „Scouts“ (Desktop) und Karten mit Sortierauswahl (mobil).
-// Die kompakte Liste der Übersicht bleibt ScoutList.
+// Umbrüche richten sich nach der Breite des Inhalts neben der Seitenleiste.
 
 import { ArrowDown, ArrowDownWideNarrow, ArrowUp, ArrowUpNarrowWide } from "lucide-react";
 import type { ReactNode } from "react";
 
+import type { ScoutRow } from "../data/fleetContext";
 import {
   DEFAULT_DIR,
   rowMetrics,
@@ -14,7 +15,7 @@ import {
 import { THRESHOLDS, type Scout } from "../data/model";
 import { formatNumber } from "../format";
 import { Link, navigate, paths, type BackTarget } from "../router";
-import { LastSeen, ScoutError, Tags, Version, type ScoutRow } from "./ScoutList";
+import { LastSeen, ScoutError, Tags, Version } from "./ScoutParts";
 import { StatusBadge, StatusDot, statusLabel, UsageBar } from "./ui";
 
 interface Props {
@@ -75,7 +76,7 @@ function Load({ scout, value }: { scout: Scout; value: number | null }) {
   if (value == null) return <span className="font-mono text-xs text-fg-muted">–</span>;
   return (
     <span
-      className="font-mono text-xs text-fg-secondary tabular-nums"
+      className="font-mono text-xs whitespace-nowrap text-fg-secondary tabular-nums"
       title={scout.cores ? `Load (1 Min.) bei ${scout.cores} Kernen` : "Load (1 Min.)"}
     >
       {formatNumber(value, 2)}
@@ -87,7 +88,7 @@ function Load({ scout, value }: { scout: Scout; value: number | null }) {
 export function ScoutTable(props: Props) {
   const { rows, nowMs, back } = props;
   return (
-    <div className="hidden pb-2 md:block">
+    <div className="hidden pb-2 @2xl:block">
       <table className="w-full table-fixed border-collapse text-left text-sm">
         <thead>
           <tr>
@@ -96,46 +97,46 @@ export function ScoutTable(props: Props) {
               label="Status"
               sortKey="status"
               props={props}
-              className="hidden w-[9%] px-3 lg:table-cell"
+              className="hidden w-[11%] px-3 @4xl:table-cell @6xl:w-[9%]"
             />
             <SortHeader
               label="CPU"
               sortKey="cpu"
               props={props}
-              className="w-[16%] px-3 lg:w-[11%]"
+              className="w-[16%] px-3 @4xl:w-[11%]"
             />
             <SortHeader
               label="RAM"
               sortKey="mem"
               props={props}
-              className="w-[16%] px-3 lg:w-[11%]"
+              className="w-[16%] px-3 @4xl:w-[11%]"
             />
             <SortHeader
               label="Disk"
               sortKey="disk"
               props={props}
-              className="w-[16%] px-3 lg:w-[12%]"
+              className="w-[16%] px-3 @4xl:w-[12%]"
             />
             <SortHeader
               label="Load"
               sortKey="load"
               props={props}
-              className="hidden w-[7%] px-3 lg:table-cell"
+              className="hidden w-[10%] px-3 @4xl:table-cell @6xl:w-[8%]"
             />
             <SortHeader
               label="Version"
               sortKey="version"
               props={props}
-              className="w-[12%] px-3 lg:w-[8%]"
+              className="w-[12%] px-3 @4xl:w-[8%]"
             />
             <SortHeader
               label="Zuletzt"
               sortKey="seen"
               props={props}
               align="right"
-              className="w-[13%] px-3 text-right lg:w-[11%] xl:w-[10%]"
+              className="w-[16%] px-3 text-right @4xl:w-[12%] @6xl:w-[10%]"
             />
-            <th className="eyebrow hidden w-[12%] py-2 pr-5 pl-3 font-medium xl:table-cell">
+            <th className="eyebrow hidden w-[12%] py-2 pr-5 pl-3 font-medium @6xl:table-cell">
               Tags
             </th>
           </tr>
@@ -170,10 +171,10 @@ export function ScoutTable(props: Props) {
                       </div>
                       <ScoutError scout={scout} />
                     </div>
-                    <span className="sr-only lg:hidden">{statusLabel(status)}</span>
+                    <span className="sr-only @4xl:hidden">{statusLabel(status)}</span>
                   </div>
                 </td>
-                <td className="hidden px-3 py-3 lg:table-cell">
+                <td className="hidden px-3 py-3 @4xl:table-cell">
                   <StatusBadge status={status} />
                 </td>
                 <td className="px-3 py-3">
@@ -194,16 +195,16 @@ export function ScoutTable(props: Props) {
                     </div>
                   )}
                 </td>
-                <td className="hidden px-3 py-3 lg:table-cell">
+                <td className="hidden px-3 py-3 @4xl:table-cell">
                   <Load scout={scout} value={m.load} />
                 </td>
                 <td className="px-3 py-3">
-                  <Version scout={scout} nowMs={nowMs} />
+                  <Version scout={scout} nowMs={nowMs} compact />
                 </td>
                 <td className="px-3 py-3 text-right text-[13px] whitespace-nowrap text-fg-secondary">
                   <LastSeen scout={scout} nowMs={nowMs} />
                 </td>
-                <td className="hidden py-3 pr-5 pl-3 xl:table-cell">
+                <td className="hidden py-3 pr-5 pl-3 @6xl:table-cell">
                   <Tags tags={scout.tags} />
                 </td>
               </tr>
@@ -264,7 +265,7 @@ function CardMetric({ label, children }: { label: string; children: ReactNode })
 /** Karten für kleine Bildschirme */
 export function ScoutCards({ rows, nowMs, back }: Props) {
   return (
-    <ul className="flex flex-col gap-2 px-3 pb-3 md:hidden">
+    <ul className="flex flex-col gap-2 px-3 pb-3 @2xl:hidden">
       {rows.map((row) => {
         const { scout, status } = row;
         const m = rowMetrics(row);

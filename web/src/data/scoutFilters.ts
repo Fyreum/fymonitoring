@@ -5,7 +5,8 @@
 //
 // Defaults (alle Status, keine Tags, keine Suche, Name aufsteigend) fehlen in der URL.
 
-import type { ScoutRow, StatusFilter } from "../components/ScoutList";
+import type { StatusFilter } from "../components/ScoutParts";
+import type { ScoutRow } from "./fleetContext";
 import { diskPct, fullestDisk, lastValue, type Scout, type ScoutStatus } from "./model";
 
 export type SortKey = "name" | "status" | "cpu" | "mem" | "disk" | "load" | "version" | "seen";

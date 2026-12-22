@@ -1,11 +1,6 @@
-import { BellOff, CircleCheck, LoaderCircle, Pencil, Plus, Send } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { BellOff, LoaderCircle, Pencil, Plus, Send } from "lucide-react";
+import { useMemo, useState } from "react";
 
-import { ActiveAlertList, EndBadge, SeverityBadge } from "../components/AlertParts";
-import { ChannelDialog } from "../components/ChannelDialog";
-import { SelectField, Toggle } from "../components/FormFields";
-import { RuleDialog } from "../components/RuleDialog";
-import { Button, Card, CardHeader, Notice, UnreachableBanner } from "../components/ui";
 import {
   alertsApi,
   alertTitle,
@@ -22,37 +17,43 @@ import type { Mode } from "../data/basecamp";
 import {
   HISTORY_PAGE,
   useActiveAlerts,
-  useAlertsPage,
-  type AlertsPageData,
+  useAlertSettings,
+  type AlertSettingsData,
   type HistoryFilter,
 } from "../data/useAlerts";
+import { useNow } from "../data/useNow";
 import { errorText } from "../data/validation";
-import { count, formatDateTime, formatRelative } from "../format";
+import { formatDateTime, formatRelative } from "../format";
 import { Link, paths } from "../router";
+import { EndBadge, SeverityBadge } from "./AlertParts";
+import { ChannelDialog } from "./ChannelDialog";
+import { SelectField, Toggle } from "./FormFields";
+import { RuleDialog } from "./RuleDialog";
+import { Button, CardHeader, Notice, UnreachableBanner } from "./ui";
 
 type DialogState =
   | { kind: "rule"; rule: AlertRule | null }
   | { kind: "channel"; channel: AlertChannel | null }
   | null;
 
-export function AlertsPage({ mode }: { mode: Mode }) {
+/** Abschnitte „Regeln“, „Benachrichtigungen“ und „Verlauf“ der Einstellungen */
+export function AlertSettings({
+  mode,
+  section,
+}: {
+  mode: Mode;
+  section: "rules" | "channels" | "history";
+}) {
   const active = useActiveAlerts();
   const [filter, setFilter] = useState<HistoryFilter>({
     scout: "",
     rule: "",
     limit: HISTORY_PAGE,
   });
-  const data = useAlertsPage(mode, filter);
+  const data = useAlertSettings(mode, filter);
   const [dialog, setDialog] = useState<DialogState>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useNow(data.channels);
   const demo = mode.kind === "demo";
-
-  // Relative Zeiten („seit 12 Min.“) laufen mit.
-  useEffect(() => {
-    const t = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(t);
-  }, []);
-  useEffect(() => setNowMs(Date.now()), [active.alerts]);
 
   const changed = () => {
     data.refresh();
@@ -61,66 +62,26 @@ export function AlertsPage({ mode }: { mode: Mode }) {
 
   return (
     <>
-      <div className="mb-2 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="eyebrow">
-            {data.source === "loading" ? (
-              <>Verbinde mit Basecamp …</>
-            ) : (
-              <>
-                {active.alerts.length} aktiv ·{" "}
-                {count(data.rules.filter((r) => r.enabled).length, "Regel", "Regeln")} ·{" "}
-                {count(data.channels.filter((c) => c.enabled).length, "Kanal", "Kanäle")}
-                {demo && " · Demo-Daten"}
-              </>
-            )}
-          </p>
-          <h1 className="mt-2 text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[28px]">
-            Alarme
-          </h1>
-        </div>
-      </div>
-
-      {(data.error ?? active.error) && <UnreachableBanner error={(data.error ?? active.error)!} />}
-      {demo && (
-        <Notice tone="info">
-          Demo-Modus: Ohne laufendes Basecamp werden keine Änderungen gespeichert.
-        </Notice>
-      )}
-
-      <Card className="flex flex-col gap-4">
-        <CardHeader
-          title="Aktive Alarme"
-          subtitle="Bestätigen zeigt anderen, dass sich jemand kümmert. Benachrichtigungen laufen weiter."
-        />
-        {active.alerts.length === 0 ? (
-          <p className="flex items-center gap-2 py-4 text-sm text-fg-secondary">
-            <CircleCheck className="size-4 text-success-fg" aria-hidden="true" />
-            {active.source === "loading" ? "Lade …" : "Keine aktiven Alarme."}
-          </p>
-        ) : (
-          <ActiveAlertList alerts={active.alerts} nowMs={nowMs} demo={demo} />
-        )}
-      </Card>
-
-      <div className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-5">
-        <RulesCard
+      {data.error && <UnreachableBanner error={data.error} />}
+      {section === "rules" && (
+        <RulesSection
           data={data}
           demo={demo}
-          className="xl:col-span-3"
           onEdit={(rule) => setDialog({ kind: "rule", rule })}
           onChanged={changed}
         />
-        <ChannelsCard
+      )}
+      {section === "channels" && (
+        <ChannelsSection
           data={data}
           demo={demo}
           nowMs={nowMs}
-          className="xl:col-span-2"
           onEdit={(channel) => setDialog({ kind: "channel", channel })}
         />
-      </div>
-
-      <HistoryCard data={data} filter={filter} onFilterChange={setFilter} />
+      )}
+      {section === "history" && (
+        <HistorySection data={data} filter={filter} onFilterChange={setFilter} />
+      )}
 
       <RuleDialog
         open={dialog?.kind === "rule"}
@@ -144,16 +105,14 @@ export function AlertsPage({ mode }: { mode: Mode }) {
 // ---------------------------------------------------------------------------------------------
 // Regeln
 
-function RulesCard({
+function RulesSection({
   data,
   demo,
-  className,
   onEdit,
   onChanged,
 }: {
-  data: AlertsPageData;
+  data: AlertSettingsData;
   demo: boolean;
-  className: string;
   onEdit: (rule: AlertRule | null) => void;
   onChanged: () => void;
 }) {
@@ -177,7 +136,7 @@ function RulesCard({
   }
 
   return (
-    <Card className={`flex min-w-0 flex-col gap-4 ${className}`}>
+    <section className="flex min-w-0 flex-col gap-4">
       <CardHeader
         title="Regeln"
         subtitle="Wann ein Alarm ausgelöst wird"
@@ -244,7 +203,7 @@ function RulesCard({
           ))}
         </ul>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -253,17 +212,15 @@ function RulesCard({
 
 type TestResult = { id: number; ok: boolean; message: string } | null;
 
-function ChannelsCard({
+function ChannelsSection({
   data,
   demo,
   nowMs,
-  className,
   onEdit,
 }: {
-  data: AlertsPageData;
+  data: AlertSettingsData;
   demo: boolean;
   nowMs: number;
-  className: string;
   onEdit: (channel: AlertChannel | null) => void;
 }) {
   const [testing, setTesting] = useState<number | null>(null);
@@ -300,7 +257,7 @@ function ChannelsCard({
   }
 
   return (
-    <Card className={`flex min-w-0 flex-col gap-4 ${className}`}>
+    <section className="flex min-w-0 flex-col gap-4">
       <CardHeader
         title="Benachrichtigungen"
         subtitle="Wohin Alarme geschickt werden"
@@ -383,7 +340,7 @@ function ChannelsCard({
           ))}
         </ul>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -408,12 +365,12 @@ function ChannelStatus({ channel: c, nowMs }: { channel: AlertChannel; nowMs: nu
 // ---------------------------------------------------------------------------------------------
 // Verlauf
 
-function HistoryCard({
+function HistorySection({
   data,
   filter,
   onFilterChange,
 }: {
-  data: AlertsPageData;
+  data: AlertSettingsData;
   filter: HistoryFilter;
   onFilterChange: (filter: HistoryFilter) => void;
 }) {
@@ -424,8 +381,8 @@ function HistoryCard({
   const set = (patch: Partial<HistoryFilter>) =>
     onFilterChange({ ...filter, limit: HISTORY_PAGE, ...patch });
   return (
-    <Card className="flex min-w-0 flex-col gap-4 !p-0">
-      <div className="flex flex-col gap-3 px-4 pt-4 sm:px-5 sm:pt-5 lg:flex-row lg:items-start lg:justify-between">
+    <section className="flex min-w-0 flex-col gap-4">
+      <div className="flex flex-col gap-3 @2xl:flex-row @2xl:items-start @2xl:justify-between">
         <CardHeader title="Verlauf" subtitle="Beendete Alarme, neueste zuerst" />
         <div className="flex gap-2">
           <SelectField
@@ -433,7 +390,7 @@ function HistoryCard({
             label="Nach Scout filtern"
             value={filter.scout}
             onChange={(e) => set({ scout: e.target.value })}
-            className="w-1/2 lg:w-48"
+            className="w-1/2 @2xl:w-40"
           >
             <option value="">Alle Scouts</option>
             {data.scouts.map((s) => (
@@ -447,7 +404,7 @@ function HistoryCard({
             label="Nach Regel filtern"
             value={filter.rule}
             onChange={(e) => set({ rule: e.target.value })}
-            className="w-1/2 lg:w-56"
+            className="w-1/2 @2xl:w-44"
           >
             <option value="">Alle Regeln</option>
             {rules.map((r) => (
@@ -460,13 +417,13 @@ function HistoryCard({
       </div>
 
       {data.history.length === 0 ? (
-        <p className="px-5 pt-2 pb-8 text-center text-sm text-fg-secondary">
+        <p className="py-8 text-center text-sm text-fg-secondary">
           {data.source === "loading" ? "Lade …" : "Keine beendeten Alarme für diesen Filter."}
         </p>
       ) : (
         <>
           <HistoryTable alerts={data.history} />
-          <ul className="flex flex-col gap-2 px-3 pb-3 md:hidden">
+          <ul className="flex flex-col gap-2 @2xl:hidden">
             {data.history.map((a) => (
               <HistoryItem key={a.id} alert={a} />
             ))}
@@ -474,7 +431,7 @@ function HistoryCard({
         </>
       )}
       {data.history.length >= filter.limit && (
-        <div className="-mt-2 flex justify-center pb-4">
+        <div className="flex justify-center">
           <Button
             compact
             variant="ghost"
@@ -484,7 +441,7 @@ function HistoryCard({
           </Button>
         </div>
       )}
-    </Card>
+    </section>
   );
 }
 
@@ -497,22 +454,22 @@ function peakText(a: Alert): string {
 
 function HistoryTable({ alerts }: { alerts: Alert[] }) {
   return (
-    <div className="hidden pb-2 md:block">
+    <div className="hidden @2xl:block">
       <table className="w-full table-fixed border-collapse text-left text-sm">
         <thead>
           <tr className="eyebrow">
-            <th className="w-[34%] py-2 pr-3 pl-5 font-medium">Alarm</th>
+            <th className="w-[34%] py-2 pr-3 font-medium">Alarm</th>
             <th className="w-[16%] px-3 py-2 font-medium">Scout</th>
             <th className="px-3 py-2 font-medium">Beginn</th>
             <th className="px-3 py-2 font-medium">Dauer</th>
             <th className="px-3 py-2 font-medium">Spitze</th>
-            <th className="w-[19%] py-2 pr-5 pl-3 text-right font-medium">Ende</th>
+            <th className="w-[19%] py-2 pl-3 text-right font-medium">Ende</th>
           </tr>
         </thead>
         <tbody>
           {alerts.map((a) => (
             <tr key={a.id} className="border-t border-border">
-              <td className="py-3 pr-3 pl-5">
+              <td className="py-3 pr-3">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <SeverityDot alert={a} />
                   <div className="min-w-0">
@@ -537,7 +494,7 @@ function HistoryTable({ alerts }: { alerts: Alert[] }) {
               <td className="px-3 py-3 font-mono text-xs text-fg-secondary tabular-nums">
                 {peakText(a)}
               </td>
-              <td className="py-3 pr-5 pl-3 text-right">
+              <td className="py-3 pl-3 text-right">
                 <EndBadge reason={a.endReason} />
               </td>
             </tr>

@@ -202,7 +202,10 @@ function demoUpdate(def: ScoutDef, nowMs: number): UpdateInfo {
 }
 
 function generate(nowS: number, rangeS: number): Scout[] {
-  const t = timeAxis(nowS, rangeS);
+  // Kurze Zeiträume sind das Ende der letzten Stunde, damit Seitenleiste (15 Min.) und Charts
+  // dieselben aktuellen Werte zeigen.
+  const t = timeAxis(nowS, Math.max(rangeS, 3600));
+  const first = Math.max(0, t.length - timeAxis(nowS, rangeS).length);
   const n = t.length;
   const end = t[n - 1];
 
@@ -246,7 +249,7 @@ function generate(nowS: number, rangeS: number): Scout[] {
       cores: def.cores,
       memTotalBytes: def.memGb * GB,
       disks,
-      series: { t, cpu, mem },
+      series: { t: t.slice(first), cpu: cpu.slice(first), mem: mem.slice(first) },
     };
   });
 }

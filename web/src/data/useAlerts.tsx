@@ -1,5 +1,5 @@
 // Laufende Alarme für Navigation, Übersicht und Detailseite (ein gemeinsamer Abruf) sowie Regeln,
-// Kanäle und Verlauf für die Seite „Alarme“. Im Demo-Modus aus alertsMock.ts, Änderungen bleiben
+// Kanäle und Verlauf für die Einstellungen. Im Demo-Modus aus alertsMock.ts, Änderungen bleiben
 // dann lokal.
 
 import {
@@ -89,7 +89,7 @@ export function useActiveAlerts(): ActiveAlerts {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Seite „Alarme“
+// Regeln, Kanäle und Verlauf
 
 export interface HistoryFilter {
   scout: string;
@@ -105,7 +105,7 @@ export interface ScoutOption {
   tags: string[];
 }
 
-export interface AlertsPageData {
+export interface AlertSettingsData {
   source: AlertsSource;
   rules: AlertRule[];
   channels: AlertChannel[];
@@ -126,7 +126,7 @@ interface Loaded {
   scouts: ScoutOption[];
 }
 
-export function useAlertsPage(mode: Mode, filter: HistoryFilter): AlertsPageData {
+export function useAlertSettings(mode: Mode, filter: HistoryFilter): AlertSettingsData {
   const [data, setData] = useState<Loaded | null>(null);
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((n) => n + 1), []);

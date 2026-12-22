@@ -1,4 +1,4 @@
-// Konten, eigene Sitzungen und Basecamp-Konfiguration für die Seite „Einstellungen“.
+// Konten, eigene Sitzungen und Basecamp-Konfiguration für den Einstellungen-Dialog.
 // Wird beim Öffnen und nach jeder Änderung geladen, nicht im Takt.
 
 import { useCallback, useEffect, useState } from "react";

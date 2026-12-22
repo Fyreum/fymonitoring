@@ -1,17 +1,10 @@
 import { Plus, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
-import { AddScoutDialog } from "../components/AddScoutDialog";
-import {
-  SearchField,
-  STATUS_FILTERS,
-  type ScoutRow,
-  type StatusFilter,
-} from "../components/ScoutList";
+import { SearchField, STATUS_FILTERS, type StatusFilter } from "../components/ScoutParts";
 import { ScoutCards, ScoutTable, SortControl } from "../components/ScoutTable";
 import { Button, Card, Chip, statusLabel, UnreachableBanner } from "../components/ui";
-import type { Mode } from "../data/basecamp";
-import { scoutStatus } from "../data/model";
+import { useCurrentFleet } from "../data/fleetContext";
 import {
   DEFAULT_FILTERS,
   filtersToParams,
@@ -22,32 +15,20 @@ import {
   sortRows,
   type ScoutFilters,
 } from "../data/scoutFilters";
-import { useFleet } from "../data/useFleet";
 import { paths, setSearchParams, useSearchParams, type BackTarget } from "../router";
 import { count } from "../format";
-
-/** Für aktuelle Werte und Status reicht ein kurzer Zeitraum. */
-const RANGE_S = 15 * 60;
-
-interface Props {
-  mode: Mode;
-}
+import { useShell } from "../shell";
 
 /** Verwaltung aller Scouts: sortierbare Tabelle mit Filtern, Zustand in der URL. */
-export function ScoutsPage({ mode }: Props) {
-  const fleet = useFleet(mode, RANGE_S);
-  const { scouts, nowMs } = fleet;
+export function ScoutsPage() {
+  const fleet = useCurrentFleet();
+  const { rows: allRows, nowMs } = fleet;
+  const { openAddScout } = useShell();
   const params = useSearchParams();
   const filters = useMemo(() => parseFilters(params), [params]);
-  const [adding, setAdding] = useState(false);
 
   const update = (patch: Partial<ScoutFilters>) =>
     setSearchParams(filtersToParams({ ...filters, ...patch }));
-
-  const allRows = useMemo<ScoutRow[]>(
-    () => scouts.map((scout) => ({ scout, status: scoutStatus(scout, nowMs) })),
-    [scouts, nowMs],
-  );
 
   // Suche und Tags bestimmen die Zähler der Status-Chips, der Statusfilter nur die Liste.
   const searched = useMemo(
@@ -121,7 +102,7 @@ export function ScoutsPage({ mode }: Props) {
 
   return (
     <>
-      <div className="mb-2 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-1 flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="eyebrow">
             {fleet.source === "loading" ? (
@@ -133,11 +114,9 @@ export function ScoutsPage({ mode }: Props) {
               </>
             )}
           </p>
-          <h1 className="mt-2 text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[28px]">
-            Scouts
-          </h1>
+          <h1 className="mt-1.5 text-2xl leading-tight font-semibold tracking-[-0.02em]">Scouts</h1>
         </div>
-        <Button variant="primary" onClick={() => setAdding(true)}>
+        <Button variant="primary" onClick={openAddScout}>
           <Plus className="size-4" aria-hidden="true" />
           Scout hinzufügen
         </Button>
@@ -147,7 +126,7 @@ export function ScoutsPage({ mode }: Props) {
 
       <Card className="flex min-w-0 flex-col gap-4 !p-0">
         <div className="flex flex-col gap-3 px-4 pt-4 sm:px-5 sm:pt-5">
-          <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 flex-col gap-3 @4xl:flex-row @4xl:items-center @4xl:justify-between">
             <div
               role="group"
               aria-label="Status"
@@ -164,7 +143,7 @@ export function ScoutsPage({ mode }: Props) {
                 </Chip>
               ))}
             </div>
-            <SearchField value={filters.q} onChange={(q) => update({ q })} />
+            <SearchField value={filters.q} onChange={(q) => update({ q })} className="sm:w-64" />
           </div>
           {tags.length > 0 && (
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Tags">
@@ -202,7 +181,7 @@ export function ScoutsPage({ mode }: Props) {
             )}
           </div>
           {rows.length > 1 && (
-            <div className="md:hidden">
+            <div className="@2xl:hidden">
               <SortControl {...tableProps} />
             </div>
           )}
@@ -215,7 +194,7 @@ export function ScoutsPage({ mode }: Props) {
             <p className="text-sm text-fg-secondary">
               Noch keine Scouts. Nach dem Eintragen erscheinen sie hier mit ihren Messwerten.
             </p>
-            <Button compact onClick={() => setAdding(true)}>
+            <Button compact onClick={openAddScout}>
               <Plus className="size-4" aria-hidden="true" />
               Scout hinzufügen
             </Button>
@@ -231,13 +210,6 @@ export function ScoutsPage({ mode }: Props) {
           </>
         )}
       </Card>
-
-      <AddScoutDialog
-        open={adding}
-        onClose={() => setAdding(false)}
-        demo={fleet.source === "demo"}
-        onChanged={fleet.refresh}
-      />
     </>
   );
 }

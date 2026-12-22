@@ -3,7 +3,7 @@ import { formatBytes } from "../format";
 import { Link, paths } from "../router";
 import { Card, CardHeader, UsageBar } from "./ui";
 
-const MAX_ROWS = 6;
+const MAX_ROWS = 5;
 
 export function DiskCard({ scouts }: { scouts: Scout[] }) {
   const rows = scouts

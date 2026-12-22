@@ -7,7 +7,7 @@ Leichtgewichtiges System-Monitoring: **Scouts** sammeln auf Servern CPU-, RAM-, 
 **Funktionen**
 
 - **Scout:** ein statisches Binary (x86_64, aarch64, armv7), wenige MB RAM, Installation per Einzeiler vom Basecamp. Puffert Messwerte, bis jedes verbundene Basecamp sie abgeholt hat (höchstens `retention_hours`, Default 24 h). Verbindung per mTLS mit Fingerprint-Pinning; Remote-Updates lassen sich beim Einrichten abschalten (`--readonly`).
-- **Basecamp:** Web-UI für Desktop und Handy (hell/dunkel, als App installierbar) mit Übersicht, Scout-Verwaltung mit Filtern, Detailseiten mit Verläufen von 15 Minuten bis zu einem Jahr, Alarmen mit Benachrichtigungen und Einstellungen. Konten mit Login, eingebautes HTTPS, signierte Remote-Updates der Scouts mit automatischem Rollback.
+- **Basecamp:** Web-UI für Desktop und Handy (hell/dunkel, als App installierbar) mit Übersicht, allen Scouts in der Seitenleiste, Scout-Tabelle mit Filtern, Detailseiten mit Verläufen von 15 Minuten bis zu einem Jahr, Alarmen mit Benachrichtigungen und Einstellungen. Konten mit Login, eingebautes HTTPS, signierte Remote-Updates der Scouts mit automatischem Rollback.
 - **Versionen:** fortlaufende Build-Nummern (`b57`), gesetzt beim Bauen über `FY_BUILD`.
 
 - Architektur und Tech Stack: [docs/TECHSTACK.md](docs/TECHSTACK.md)
@@ -97,7 +97,7 @@ fybasecamp user list
 fybasecamp user remove <name>
 ```
 
-In der Web-UI unter **Einstellungen** lassen sich weitere Konten anlegen, löschen und deren Passwörter neu setzen (jeweils bestätigt mit dem eigenen Passwort), die eigenen Sitzungen einzeln oder alle anderen abmelden und die Werte aus `basecamp.toml` samt Fingerprint nachlesen. Geändert wird die Konfiguration in der Datei; sie gilt nach einem Neustart.
+In der Web-UI unter **Einstellungen** (Zahnrad unten in der Seitenleiste) lassen sich weitere Konten anlegen, löschen und deren Passwörter neu setzen (jeweils bestätigt mit dem eigenen Passwort), die eigenen Sitzungen einzeln oder alle anderen abmelden und die Werte aus `basecamp.toml` samt Fingerprint nachlesen. Geändert wird die Konfiguration in der Datei; sie gilt nach einem Neustart.
 
 Ohne `--config` sucht `fybasecamp` die Konfiguration in `$FYBASECAMP_CONFIG`, `./basecamp.toml` und `/etc/fybasecamp/basecamp.toml`. Als root angelegte Dateien übergibt es dem Besitzer des Datenverzeichnisses.
 
@@ -166,7 +166,7 @@ Das Basecamp verteilt die Scout-Builds aus seinem Scout-Verzeichnis (`scout_dir`
 1. **Schlüssel** einmalig anlegen und gut aufbewahren: `fysign keygen release.key` (`cargo run -p fy-sign -- keygen release.key`). Wer ihn verliert, muss alle Scouts einmal neu installieren.
 2. **Release mit Signatur bauen:** `FY_SIGNING_KEY=release.key scripts/build-release.sh 58`. Neben jedem Scout liegt dann `scout/<target>/fyscout.sig`.
 3. **Neue Scout-Builds ins Basecamp:** das Release-Archiv wie oben installieren – oder nur `scout/<target>/fyscout` und `fyscout.sig` nach `scout_dir` kopieren. Das Basecamp erkennt sie ohne Neustart.
-4. **Einspielen:** In Übersicht und Scout-Liste tragen veraltete Scouts „Update verfügbar“. Auf der Detailseite „Jetzt aktualisieren“: Der Scout prüft Signatur, Target und Build, tauscht das Binary und startet neu; die nächste Abfrage zeigt den neuen Build. Mit `auto_update_scouts = true` in `basecamp.toml` geschieht das automatisch.
+4. **Einspielen:** In der Seitenleiste und der Scout-Tabelle tragen veraltete Scouts ein Update-Symbol. Auf der Detailseite „Jetzt aktualisieren“: Der Scout prüft Signatur, Target und Build, tauscht das Binary und startet neu; die nächste Abfrage zeigt den neuen Build. Mit `auto_update_scouts = true` in `basecamp.toml` geschieht das automatisch.
 
 Nicht möglich ist ein Update, wenn der Scout beim Einrichten nur Lesen erlaubt hat (`--readonly`, ändern mit `sudo -u fyscout /opt/fyscout/fyscout trust <fingerprint>`), `allow_updates = false` in `/etc/fyscout/config.toml` steht oder der Scout ohne bzw. mit anderem Schlüssel gebaut wurde – die Web-UI nennt jeweils den Grund.
 
@@ -179,7 +179,7 @@ ls /opt/fyscout        # fyscout, fyscout.prev, ggf. fyscout.pending (unbestäti
 
 ## Alarme
 
-Unter **Alarme** in der Web-UI stehen laufende Alarme, Regeln, Benachrichtigungen und der Verlauf. Laufende Alarme zeigen außerdem ein Banner in der Übersicht, eine Karte auf der Seite des Scouts und eine Zahl am Menüpunkt.
+Laufende Alarme zeigt die Glocke unten in der Seitenleiste (mit Anzahl), dazu die Übersicht und die Seite des betroffenen Scouts. Regeln, Benachrichtigungen und der Verlauf stehen in den **Einstellungen** unter „Alarme“.
 
 - **Regeln:** Voreingestellt sind „Scout offline“ (5 Min. ohne Kontakt), „Zertifikat des Scouts geändert“, „Disk fast voll“ (über 90 %) sowie CPU und RAM über 90 % seit 10 Min. Eigene Regeln prüfen CPU, RAM, Swap, Disk (alle oder ein Mountpoint), Load je Kern, fehlenden Kontakt oder Abruffehler, wahlweise für alle Scouts, alle mit einem Tag oder einen einzelnen Scout. Eine Regel löst aus, wenn die Bedingung mindestens die eingestellte Dauer anhält, und gilt erst als behoben, wenn der Wert eine Weile deutlich unter der Schwelle liegt.
 - **Benachrichtigungen:** Webhook (JSON), [ntfy](https://ntfy.sh), Discord, Slack und Gotify. Die URL kommt aus dem jeweiligen Dienst (ntfy: Topic-URL, Discord/Slack: Webhook-URL, Gotify: Server-URL plus App-Token). „Testnachricht senden“ prüft die Einstellungen sofort. Gesendet wird beim Auslösen und beim Beheben; schlägt die Zustellung fehl, versucht es das Basecamp bis zu dreimal (nach 10 s, 1 Min. und 5 Min.); „Behoben“ kommt dabei nie vor „Ausgelöst“ an. Wer das Basecamp ohne Internet betreibt, kann einen Webhook im eigenen Netz nutzen.

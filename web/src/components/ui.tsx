@@ -120,6 +120,40 @@ export function UsageBar({
   );
 }
 
+/** Kleinste Nutzungsanzeige (Seitenleiste): Beschriftung und Wert über einem dünnen Balken */
+export function MiniMeter({
+  label,
+  title = label,
+  value,
+  thresholds,
+}: {
+  label: string;
+  title?: string;
+  value: number | null;
+  thresholds: readonly [number, number];
+}) {
+  const lvl = value == null ? "ok" : level(value, thresholds);
+  return (
+    <div className="min-w-0" title={`${title}: ${formatPct(value, true)}`}>
+      <div className="flex items-baseline justify-between gap-1 text-[11px] text-fg-secondary">
+        <span>{label}</span>
+        <span className={`font-mono whitespace-nowrap tabular-nums ${BAR_TEXT[lvl]}`}>
+          {formatPct(value)}
+        </span>
+      </div>
+      {/* Halbtransparent, damit die Schiene auch auf der ausgewählten Karte sichtbar bleibt */}
+      <div className="mt-1 h-1 overflow-hidden rounded-full bg-fg/10" aria-hidden="true">
+        {value != null && (
+          <div
+            className={`h-full rounded-full ${BAR_FILL[lvl]}`}
+            style={{ width: `${Math.min(100, Math.max(2, value))}%` }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
 export interface SegmentOption<T extends string> {
   value: T;
   label: ReactNode;

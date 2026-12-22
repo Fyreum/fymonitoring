@@ -113,9 +113,14 @@ Regeln: Linien 1.5 px; Flächen als Verlauf von 28 % → 0 % der Serienfarbe; nu
 ## 5. Komponenten
 
 ### Navigation
-- Desktop: sticky Top-Bar, Höhe 60 px, `bg`, 1 px `border` unten. Links Logo-Kachel (`primary`, Radius 10) + Wortmarke, Mitte Nav-Pills (aktiv: `surface-raised` + `fg`, inaktiv: `fg-secondary`), rechts Suche und Theme-Umschalter.
-- Mobil: Nav-Pills wandern in eine schwebende Bottom-Tab-Bar (`surface`, Radius 20, 12 px Abstand zum Rand, 1 px `border`); aktives Icon `fg`, inaktiv `fg-muted`. Safe-Areas beachten.
-- Aktiv ist der Bereich der aktuellen Seite: Scout-Detailseiten gehören zu „Scouts“ (`aria-current="true"`, auf der Seite selbst `"page"`).
+Seitenleiste links, keine Top-Navigation.
+- **Aufbau (272 px, `bg`, 1 px `border` rechts):** Kopf (56 px) mit Einklappen-Icon, Logo-Kachel (28 px, `primary`, Radius 9) und Wortmarke; „Übersicht“ als Zeile (36 px, aktiv `surface-raised`); Suchfeld, daneben Icon-Buttons „Alle Scouts als Tabelle“ und „Scout hinzufügen“; darunter scrollend die Scouts als Karten; Fußzeile mit Icon-Buttons (36 px, rund) für Einstellungen und Profil links, „5/6 online“ in Mono und Glocke rechts.
+- **Scout-Karte:** `surface`, Radius `tile`, 6 px Abstand. Statuspunkt, Name, Update-Icon in `warning-fg`, rechts der Status als Text (bei „Online“ nur für Screenreader); Hostname in Mono; CPU, RAM und vollste Disk als Mini-Anzeige (11 px, Balken 4 px, Farbe je Schwellenwert). Offline steht statt der Werte „Zuletzt erreicht vor …“. Aktiv `surface-raised` mit `border-strong` und `aria-current="page"`. Sortiert nach Name, damit nichts springt.
+- **Unter `lg`:** dieselbe Leiste als Schublade (natives Popover, max. 300 px, Backdrop Schwarz 55 %), geöffnet über eine Kopfzeile (56 px) mit Menü-Icon, Logo und Glocke. Eingeklappt auf dem Desktop erscheint dieselbe Kopfzeile; der Zustand liegt in `localStorage` (`fy-sidebar-collapsed`).
+- **Umbrüche der Inhalte** richten sich nach der Breite neben der Leiste: Container-Queries (`@2xl`, `@4xl`, `@6xl`) statt Viewport-Breakpoints.
+
+### Übersicht
+Dashboard, komprimiert: vier KPI-Kacheln, Verlauf je Scout (⅔) neben „Aktive Alarme“ (⅓, höchstens vier, „Alle Alarme“ öffnet die Alertbox), darunter „Höchste Auslastung“ und „Disk-Belegung“ mit je fünf Zeilen. Schmal stehen die Alarme vor dem Chart. Kennzahlen zeigen immer den aktuellen Stand wie die Seitenleiste, der Zeitraum gilt nur für Kurven.
 
 ### Buttons (Pills, Höhe 36 px kompakt / 40 px Standard, 14 px / 500)
 | Variante | Hintergrund | Text | Rahmen |
@@ -132,35 +137,33 @@ Hover: Secondary/Ghost → `surface-hover`, Primary → 90 % Deckkraft. Pressed:
 Container `surface-raised`, Radius Pill, Innenabstand 3 px. Aktives Segment `primary`/`on-primary`, inaktiv `fg-secondary`. Auf dem Handy abgekürzte Beschriftungen (Zeitraum: 15m, 1h, 6h, 24h, 7T, 30T, 90T, 1J), damit alle Segmente in eine Zeile passen; der volle Name steht im `aria-label`.
 
 ### KPI-Kachel
-Karte mit Eyebrow + Icon oben, großer Zahl, Zusatzzeile (Delta oder Kontext) und Sparkline in der Metrikfarbe. Keine Achsen, kein Cursor.
+Karte mit Eyebrow + Icon oben, darunter große Zahl und rechts daneben eine Sparkline in der Metrikfarbe (32 px hoch, max. 112 px breit), Zusatzzeile (Kontext) unten. Keine Achsen, kein Cursor.
 
 ### Chart-Karte
 Titel + Untertitel links, Aktionen rechts; darunter Chart; Legende als Mono-Zeile mit Farbpunkten und Live-Werten beim Hovern.
 
-### Scout-Liste
-- Desktop: Tabelle, Zeilenhöhe ≈ 52 px, Haarlinien zwischen Zeilen, Hover `surface-hover`. Spalten: Status + Name/Hostname, Tags, CPU, RAM, Disk (Mini-Balken), Version, zuletzt gesehen.
-- Mobil: jede Zeile wird zur Karte (`surface-raised`, Radius `tile`).
-- **Nutzungsbalken:** Höhe 6 px, Track `surface-raised`, Füllung je Schwellenwert neutral (`fg-secondary`) → `warning` → `danger`, Wert rechts in Mono.
+### Nutzungsbalken
+Höhe 6 px, Track `surface-raised`, Füllung je Schwellenwert neutral (`fg-secondary`) → `warning` → `danger`, Wert rechts in Mono.
 
-### Scout-Verwaltung (Seite „Scouts“)
+### Scout-Tabelle (Seite „Scouts“, über das Tabellen-Icon der Seitenleiste)
 Kopf wie die Übersicht (Eyebrow mit Anzahl, H1, rechts „Scout hinzufügen“ als Primary). Eine Karte mit Filter-Leiste: Status-Chips und Suchfeld, darunter Tag-Chips (Mono, Mehrfachauswahl, Scouts müssen alle gewählten Tags tragen; Zähler = Treffer, wenn der Tag dazukommt) und eine Zeile mit Trefferzahl und „Filter zurücksetzen“ (Ghost).
-- Desktop: Tabelle wie die Scout-Liste, Spalten Scout, Status (Badge), CPU, RAM, Disk (vollste, Mountpoint in Mono darunter), Load (`1,33 / 4` Kerne), Version, Zuletzt, Tags. Spaltenköpfe sind Sortier-Buttons im Eyebrow-Stil; die aktive Spalte in `fg` mit Pfeil, `aria-sort` am `th`. Unter `lg` entfallen Status (nur Punkt) und Load, unter `xl` die Tags.
-- Mobil: Sortierauswahl (Pill-Select + Richtungs-Button in `surface-raised`) über Karten wie in der Scout-Liste, zusätzlich Load und Tags (Tag-Pills dort in `surface`, weil die Karte schon `surface-raised` ist).
+- Breit: Tabelle, Haarlinien zwischen Zeilen, Hover `surface-hover`, Spalten Scout, Status (Badge), CPU, RAM, Disk (vollste, Mountpoint in Mono darunter), Load (`1,33 / 4` Kerne), Version, Zuletzt, Tags. Spaltenköpfe sind Sortier-Buttons im Eyebrow-Stil; die aktive Spalte in `fg` mit Pfeil, `aria-sort` am `th`. „Update verfügbar“ steht hier nur als Icon-Badge. Unter `@4xl` entfallen Status (nur Punkt) und Load, unter `@6xl` die Tags.
+- Mobil: Sortierauswahl (Pill-Select + Richtungs-Button in `surface-raised`) über Karten (`surface-raised`, Radius `tile`) mit denselben Werten samt Load und Tags (Tag-Pills dort in `surface`, weil die Karte schon `surface-raised` ist).
 
 ### Einstellungen
-H1 mit Eyebrow „Angemeldet als …“. Desktop (`lg`): links eine sticky Abschnittsliste (200 px, Einträge als Pills mit Icon, Hover `surface-hover`), rechts die Abschnitte als Karten bis 880 px Breite; mobil nur die Karten. Abschnitte: Konto, Sitzungen, Konten, Basecamp, Darstellung.
+Breiter Dialog (max. 1040 × 760 px), keine eigene Seite. Links die Abschnitte in Gruppen (212 px, Zeilen 36 px, aktiv `surface-raised`), rechts genau ein Abschnitt; mobil statt der Liste ein Auswahlfeld. Gruppen: Zugang (Konto, Sitzungen, Konten), Alarme (Regeln, Benachrichtigungen, Verlauf), System (Basecamp). Weitere Dialoge (z. B. „Passwort ändern“, „Regel bearbeiten“) liegen darüber; Escape schließt nur den obersten.
 - Listen (Sitzungen, Konten): randlose Zeilen mit Haarlinie, links ein 36-px-Kreis (`surface-raised`, Geräte-Icon bzw. Initiale), Name mit kleinem Badge („Diese Sitzung“ in Success, „Angemeldet“ neutral), darunter eine Meta-Zeile, deren Teile durch `·` in `fg-muted` getrennt sind; Aktionen rechts als Ghost bzw. Ghost-Danger (mobil nur Icon).
 - Werte aus der Konfiguration als Definitionsliste (mobil zweispaltig, Pfade ganz breit), darunter der Schlüssel klein in `fg-muted` („basecamp.toml: `retention_days`“) – lesbar, nicht änderbar. Fingerprint als Kopierblock.
 - Aktionen für andere Konten verlangen im Dialog das eigene Passwort, abgesetzt durch eine Trennlinie unter den Feldern für das andere Konto.
 
 ### Scout-Detailseite
-Zurück-Link über dem Kopf („Scouts“ samt Filtern bzw. „Übersicht“, je nach Herkunft); Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt. Spitzen je Zeitfenster (CPU, ab 24 Stunden) als dünne Linie in der Metrikfarbe mit 40 % Deckkraft.
+Zurück-Link über dem Kopf („Scouts“ samt Filtern bei Herkunft aus der Tabelle, sonst „Übersicht“); Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt. Spitzen je Zeitfenster (CPU, ab 24 Stunden) als dünne Linie in der Metrikfarbe mit 40 % Deckkraft.
 
 ### Anmeldung
 Eigene Seite ohne Navigation: Logo und Farbschema oben, darunter eine Karte (max. 400 px, Innenabstand 24 px) mit Titel (20 px / 600), kurzem Text, Feldern und vollbreitem Primary-Button. Fehler als Fehler-Hinweis über dem Button, Hinweise zur CLI klein in `fg-muted`. Desktop vertikal zentriert, mobil oben.
 
-### Kontomenü
-Rechts neben dem Farbschema: Initiale in einem 36-px-Kreis (`surface-raised`). Öffnet ein Popover (`surface`, 1 px `border`, Radius `tile`, Overlay-Schatten, 256 px breit) mit „Angemeldet als“, Trennlinie und Einträgen „Einstellungen“, „Passwort ändern“, „Abmelden“ (Höhe 40, Icon in `fg-secondary`, Hover `surface-hover`).
+### Profil
+Popover über dem Profil-Icon der Seitenleiste (`surface`, 1 px `border`, Radius `tile`, Overlay-Schatten, 272 px breit): Initiale im 36-px-Kreis mit Name, Zeile „Farbschema“ mit dem Segment-Control Auto/Hell/Dunkel (nur Icons), Einträge „Passwort ändern“ und „Abmelden“ (Höhe 40, Icon in `fg-secondary`, Hover `surface-hover`).
 
 ### Filter-Leiste
 Suchfeld (`surface-sunken`, Radius Pill, Höhe 36, Lupe links) + Filter-Chips (Outline-Pill; aktiv `surface-raised` + `fg`, Zähler in Mono).
@@ -181,10 +184,10 @@ Natives `<dialog>` (Fokusfalle, Escape). `surface`, 1 px `border`, Radius `card`
 ### Alarme
 - **Schwere-Badge:** „Kritisch“ `danger`, „Warnung“ `warning`, jeweils als getöntes Badge mit Punkt. Behobene Alarme als `success`-Badge „Behoben“, andere Enden (z. B. „Regel geändert“) neutral.
 - **Alarm-Liste:** Zeile mit Icon-Kachel (36 px, Radius `tile`, getönt in der Schwere-Farbe; `OctagonAlert` bzw. `TriangleAlert`), darunter Scout · Bedingung + Badge, aktueller Wert und Spitze, Meta-Zeile in `fg-muted` (seit, Regel, bestätigt von). „Bestätigen“ als Secondary-Button rechts, bestätigte Alarme mit Häkchen-Badge und „Zurücknehmen“ als Ghost. Mobil rutscht der Button unter den Text.
-- **Banner (Übersicht):** volle Breite, getönt in der höchsten Schwere, Glocke links, „N aktive Alarme · M kritisch“ und die ersten Alarme in einer Zeile, Chevron rechts; die ganze Fläche verlinkt auf `/alerts`.
-- **Zähler an der Navigation:** rote (bei kritischen) bzw. gelbe Pille, 18 px hoch, 11 px / 600, Mono-Ziffern; in der Top-Bar rechts neben dem Label, in der Bottom-Bar oben rechts am Icon.
+- **Alertbox:** Popover (420 px, max. 600 px hoch, Inhalt scrollt) über der Glocke der Seitenleiste, bei eingeklappter Leiste unter der Glocke der Kopfzeile, mobil als Blatt am unteren Rand. Kompakte Zeilen: Bestätigen als runder Icon-Button (`Check`, bestätigt `CheckCheck` in `success-fg`), Meta-Zeile nur mit Dauer und Bestätigung. Fußzeile führt zu „Regeln“ und „Verlauf“ in den Einstellungen. Die Karte auf der Übersicht nutzt dieselben Zeilen.
+- **Zähler an der Glocke:** rote (bei kritischen) bzw. gelbe Pille, 18 px hoch, 11 px / 600, Mono-Ziffern, 2 px Ring in `bg`.
 - **Regel- und Kanalzeilen:** Schalter links (aktiv/aus), Name + Badges, Bedingung bzw. gekürzte URL in Mono darunter (mobil zweizeilig statt abgeschnitten), Bearbeiten/Test als Icon-Button rechts. Ausgeschaltete Einträge in `fg-muted`. Fehlgeschlagene Zustellung als Zeile in `danger-fg`.
-- **Verlauf:** Desktop als Tabelle (Alarm, Scout, Beginn, Dauer, Spitze, Ende), mobil als Karten; Filter als kompakte Auswahlfelder rechts im Kartenkopf.
+- **Verlauf:** Desktop als Tabelle (Alarm, Scout, Beginn, Dauer, Spitze, Ende), mobil als Karten; Filter als kompakte Auswahlfelder rechts im Kopf des Abschnitts.
 - **Auswahlfeld:** wie Textfeld, mit Chevron rechts (natives `<select>`); kompakte Variante 36 px als Pill. Mehrere Optionen nebeneinander (Geltungsbereich, Schwere) als Segment-Control.
 
 ### Leere Zustände und Laden

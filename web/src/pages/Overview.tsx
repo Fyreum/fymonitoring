@@ -1,35 +1,36 @@
 import { Cpu, HardDrive, MemoryStick, Plus, RadioTower } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import type uPlot from "uplot";
 
-import { AddScoutDialog } from "../components/AddScoutDialog";
-import { ActiveAlertsBanner } from "../components/AlertParts";
+import { ActiveAlertsCard } from "../components/AlertParts";
 import { DiskCard } from "../components/DiskCard";
 import { KpiTile } from "../components/KpiTile";
+import { LoadCard } from "../components/LoadCard";
 import { ResourceChartCard } from "../components/ResourceChartCard";
-import { ScoutList, type ScoutRow, type StatusFilter } from "../components/ScoutList";
 import { Button, Card, Segmented, UnreachableBanner } from "../components/ui";
 import { sparklineOptions } from "../components/UPlotChart";
+import type { Mode } from "../data/basecamp";
+import { useCurrentFleet } from "../data/fleetContext";
 import {
   diskPct,
   fleetAverage,
   fullestDisk,
   lastValue,
-  scoutStatus,
   type Scout,
+  type ScoutStatus,
 } from "../data/model";
-import type { Mode } from "../data/basecamp";
 import { RANGE_OPTIONS, RANGES, type Range } from "../data/ranges";
-import { useFleet, type Fleet } from "../data/useFleet";
+import { useFleet } from "../data/useFleet";
 import { count, formatPct } from "../format";
+import { useShell } from "../shell";
 
 const cpuSpark = sparklineOptions("--chart-cpu", [0, 100]);
 const memSpark = sparklineOptions("--chart-memory", [0, 100]);
 
-function matchesQuery(scout: Scout, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return [scout.name, scout.hostname, ...scout.tags].some((v) => v.toLowerCase().includes(q));
+/** Mittel der aktuellen Werte; null ohne einen einzigen Messwert */
+function averageNow(scouts: Scout[], key: "cpu" | "mem"): number | null {
+  const values = scouts.map((s) => lastValue(s.series[key])).filter((v) => v != null);
+  return values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : null;
 }
 
 interface Props {
@@ -38,179 +39,145 @@ interface Props {
   onRangeChange: (range: Range) => void;
 }
 
+/** Dashboard: Kennzahlen, Verlauf, Alarme und Engpässe. Die Scouts selbst stehen in der Seitenleiste. */
 export function Overview({ mode, range, onRangeChange }: Props) {
-  const fleetData = useFleet(mode, RANGES[range].seconds);
-  const { scouts, nowMs } = fleetData;
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState<StatusFilter>("all");
-  const [adding, setAdding] = useState(false);
-
-  const allRows = useMemo<ScoutRow[]>(
-    () => scouts.map((scout) => ({ scout, status: scoutStatus(scout, nowMs) })),
-    [scouts, nowMs],
-  );
-
-  // Suchtreffer bestimmen Zähler, KPIs und Charts; der Statusfilter nur die Liste.
-  const searched = useMemo(
-    () => allRows.filter((r) => matchesQuery(r.scout, query)),
-    [allRows, query],
-  );
-  const listed = useMemo(
-    () => (status === "all" ? searched : searched.filter((r) => r.status === status)),
-    [searched, status],
-  );
-  const listedScouts = useMemo(() => listed.map((r) => r.scout), [listed]);
-
-  const counts = useMemo(() => {
-    const c: Record<StatusFilter, number> = {
-      all: 0,
-      online: 0,
-      warning: 0,
-      critical: 0,
-      offline: 0,
-    };
-    for (const r of searched) {
-      c.all++;
-      c[r.status]++;
-    }
-    return c;
-  }, [searched]);
+  // Kennzahlen aus dem aktuellen Stand (wie die Seitenleiste), nur Kurven aus dem Zeitraum.
+  const current = useCurrentFleet();
+  const { rows, scouts } = current;
+  const history = useFleet(mode, RANGES[range].seconds);
+  const { openAddScout } = useShell();
 
   const onlineScouts = useMemo(
-    () => searched.filter((r) => r.status !== "offline").map((r) => r.scout),
-    [searched],
+    () => rows.filter((r) => r.status !== "offline").map((r) => r.scout),
+    [rows],
   );
 
-  const t = scouts[0]?.series.t ?? [];
-
-  const fleet = useMemo(() => {
-    const cpu = fleetAverage(onlineScouts, "cpu");
-    const mem = fleetAverage(onlineScouts, "mem");
-
+  const sparks = useMemo(() => {
+    const ids = new Set(onlineScouts.map((s) => s.id));
+    const online = history.scouts.filter((s) => ids.has(s.id));
+    const t = online[0]?.series.t ?? [];
     return {
-      cpu: lastValue(cpu),
-      mem: lastValue(mem),
-      cpuData: [t, cpu] as uPlot.AlignedData,
-      memData: [t, mem] as uPlot.AlignedData,
+      cpu: [t, fleetAverage(online, "cpu")] as uPlot.AlignedData,
+      mem: [t, fleetAverage(online, "mem")] as uPlot.AlignedData,
     };
-  }, [onlineScouts, t]);
+  }, [history.scouts, onlineScouts]);
 
   const fullest = useMemo(() => {
     let best: { scout: Scout; pct: number; mount: string } | null = null;
-    for (const { scout } of searched) {
+    for (const scout of scouts) {
       const d = fullestDisk(scout);
       if (d && (!best || diskPct(d) > best.pct)) best = { scout, pct: diskPct(d), mount: d.mount };
     }
     return best;
-  }, [searched]);
+  }, [scouts]);
 
-  const online = counts.all - counts.offline;
+  const stateHint = useMemo(() => {
+    const n = (status: ScoutStatus) => rows.filter((r) => r.status === status).length;
+    const updates = scouts.filter((s) => s.update.availableBuild != null).length;
+    const parts = [
+      n("critical") > 0 && `${n("critical")} kritisch`,
+      n("warning") > 0 && count(n("warning"), "Warnung", "Warnungen"),
+      updates > 0 && count(updates, "Update", "Updates"),
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(" · ") : "alle unauffällig";
+  }, [rows, scouts]);
+
+  const empty = current.source === "live" && scouts.length === 0;
+  const activeHint = `über ${count(onlineScouts.length, "aktiven Scout", "aktive Scouts")}`;
+  const error = current.error ?? history.error;
 
   return (
     <>
-      <div className="mb-2 flex flex-wrap items-end justify-between gap-4">
+      <div className="mb-1 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <div>
           <p className="eyebrow">
-            <SourceLine fleet={fleetData} total={counts.all} online={online} />
+            {current.source === "loading" ? (
+              "Verbinde mit Basecamp …"
+            ) : (
+              <>
+                {count(scouts.length, "Scout", "Scouts")} · {onlineScouts.length} online
+                {current.source === "demo" && " · Demo-Daten"}
+              </>
+            )}
           </p>
-          <h1 className="mt-2 text-[26px] leading-tight font-semibold tracking-[-0.02em] sm:text-[28px]">
+          <h1 className="mt-1.5 text-2xl leading-tight font-semibold tracking-[-0.02em]">
             Übersicht
           </h1>
         </div>
-        <Segmented<Range>
-          label="Zeitraum"
-          value={range}
-          onChange={onRangeChange}
-          options={RANGE_OPTIONS}
-        />
+        {!empty && (
+          <Segmented<Range>
+            label="Zeitraum"
+            value={range}
+            onChange={onRangeChange}
+            options={RANGE_OPTIONS}
+          />
+        )}
       </div>
 
-      {fleetData.error && <UnreachableBanner error={fleetData.error} />}
-      <ActiveAlertsBanner />
+      {error && <UnreachableBanner error={error} />}
 
-      {fleetData.source === "live" && scouts.length === 0 && (
-        <NoScouts onAdd={() => setAdding(true)} />
+      {empty ? (
+        <NoScouts onAdd={openAddScout} />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:gap-4 @4xl:grid-cols-4">
+            <KpiTile
+              label="Ø CPU"
+              icon={Cpu}
+              value={formatPct(averageNow(onlineScouts, "cpu"))}
+              hint={activeHint}
+              spark={{ makeOptions: cpuSpark, data: sparks.cpu }}
+            />
+            <KpiTile
+              label="Ø RAM"
+              icon={MemoryStick}
+              value={formatPct(averageNow(onlineScouts, "mem"))}
+              hint={activeHint}
+              spark={{ makeOptions: memSpark, data: sparks.mem }}
+            />
+            <KpiTile
+              label="Vollste Disk"
+              icon={HardDrive}
+              value={formatPct(fullest?.pct ?? null)}
+              hint={
+                fullest ? (
+                  <>
+                    {fullest.scout.name} <span className="font-mono text-xs">{fullest.mount}</span>
+                  </>
+                ) : (
+                  "keine Daten"
+                )
+              }
+            />
+            <KpiTile
+              label="Scouts online"
+              icon={RadioTower}
+              value={
+                <>
+                  {onlineScouts.length}
+                  <span className="text-fg-muted"> / {scouts.length}</span>
+                </>
+              }
+              hint={stateHint}
+            />
+          </div>
+
+          {/* Schmal stehen die Alarme vor dem Chart, breit rechts daneben. */}
+          <div className="grid grid-cols-1 gap-3 sm:gap-4 @4xl:grid-cols-3">
+            <div className="min-w-0 @4xl:order-last">
+              <ActiveAlertsCard demo={mode.kind === "demo"} />
+            </div>
+            <div className="min-w-0 @4xl:col-span-2">
+              <ResourceChartCard scouts={history.scouts} rangeLabel={RANGES[range].label} />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:gap-4 @3xl:grid-cols-2">
+            <LoadCard rows={rows} />
+            <DiskCard scouts={scouts} />
+          </div>
+        </>
       )}
-
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <KpiTile
-          label="Ø CPU"
-          icon={Cpu}
-          value={formatPct(fleet.cpu)}
-          hint={`über ${count(onlineScouts.length, "aktiven Scout", "aktive Scouts")}`}
-          spark={{ makeOptions: cpuSpark, data: fleet.cpuData }}
-        />
-        <KpiTile
-          label="Ø RAM"
-          icon={MemoryStick}
-          value={formatPct(fleet.mem)}
-          hint={`über ${count(onlineScouts.length, "aktiven Scout", "aktive Scouts")}`}
-          spark={{ makeOptions: memSpark, data: fleet.memData }}
-        />
-        <KpiTile
-          label="Vollste Disk"
-          icon={HardDrive}
-          value={formatPct(fullest?.pct ?? null)}
-          hint={
-            fullest ? (
-              <>
-                {fullest.scout.name} <span className="font-mono text-xs">{fullest.mount}</span>
-              </>
-            ) : (
-              "keine Daten"
-            )
-          }
-        />
-        <KpiTile
-          label="Scouts online"
-          icon={RadioTower}
-          value={
-            <>
-              {online}
-              <span className="text-fg-muted"> / {counts.all}</span>
-            </>
-          }
-          hint={
-            counts.warning + counts.critical > 0
-              ? `${counts.critical} kritisch · ${counts.warning} Warnung`
-              : "alle unauffällig"
-          }
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-3">
-        <div className="min-w-0 lg:col-span-2">
-          <ResourceChartCard scouts={listedScouts} rangeLabel={RANGES[range].label} />
-        </div>
-        <DiskCard scouts={listedScouts} />
-      </div>
-
-      <ScoutList
-        rows={listed}
-        counts={counts}
-        query={query}
-        onQueryChange={setQuery}
-        status={status}
-        onStatusChange={setStatus}
-        nowMs={nowMs}
-        onAdd={() => setAdding(true)}
-      />
-      <AddScoutDialog
-        open={adding}
-        onClose={() => setAdding(false)}
-        demo={fleetData.source === "demo"}
-        onChanged={fleetData.refresh}
-      />
-    </>
-  );
-}
-
-function SourceLine({ fleet, total, online }: { fleet: Fleet; total: number; online: number }) {
-  if (fleet.source === "loading") return <>Verbinde mit Basecamp …</>;
-  return (
-    <>
-      {count(total, "Scout", "Scouts")} · {online} online
-      {fleet.source === "demo" && " · Demo-Daten"}
     </>
   );
 }

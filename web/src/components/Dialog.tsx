@@ -6,6 +6,8 @@ interface Props {
   onClose: () => void;
   title: ReactNode;
   description?: ReactNode;
+  /** Breit und mit fester Höhe, z. B. für die Einstellungen */
+  wide?: boolean;
   /** Inhalt, typischerweise `<DialogBody>` und `<DialogFooter>` */
   children: ReactNode;
 }
@@ -15,7 +17,7 @@ interface Props {
  * Auf Mobil als Bottom-Sheet. Der Inhalt wird nur im offenen Zustand gerendert, sodass
  * Formulare beim nächsten Öffnen frisch beginnen.
  */
-export function Dialog({ open, onClose, title, description, children }: Props) {
+export function Dialog({ open, onClose, title, description, wide = false, children }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const pressedOnBackdrop = useRef(false);
   const titleId = useId();
@@ -38,7 +40,10 @@ export function Dialog({ open, onClose, title, description, children }: Props) {
       tabIndex={-1}
       aria-labelledby={titleId}
       aria-describedby={description ? descriptionId : undefined}
-      onClose={onClose}
+      // React reicht `close` verschachtelter Dialoge nach oben durch; nur das eigene zählt.
+      onClose={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       // Nur schließen, wenn Drücken und Loslassen auf dem Hintergrund stattfanden; sonst
       // würde eine Textauswahl, die außerhalb endet, den Dialog schließen.
       onPointerDown={(e) => {
@@ -47,7 +52,9 @@ export function Dialog({ open, onClose, title, description, children }: Props) {
       onClick={(e) => {
         if (pressedOnBackdrop.current && e.target === e.currentTarget) onClose();
       }}
-      className="m-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[600px] flex-col overflow-hidden rounded-card border border-border bg-surface p-0 text-fg shadow-[var(--overlay-shadow)] outline-none backdrop:bg-black/55 open:flex max-sm:mb-3 max-sm:rounded-tile"
+      className={`m-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] flex-col overflow-hidden rounded-card border border-border bg-surface p-0 text-fg shadow-[var(--overlay-shadow)] outline-none backdrop:bg-black/55 open:flex max-sm:mb-3 max-sm:rounded-tile ${
+        wide ? "h-[760px] max-w-[1040px]" : "max-w-[600px]"
+      }`}
     >
       {open && (
         <>
