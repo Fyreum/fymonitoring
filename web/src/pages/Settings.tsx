@@ -459,6 +459,7 @@ function AccountsSection({
         account={deleting}
         onClose={() => setDeleting(null)}
         demo={demo}
+        userName={userName}
         onChanged={onChanged}
       />
     </Section>

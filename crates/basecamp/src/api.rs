@@ -64,7 +64,7 @@ pub fn router(state: Shared) -> Router {
             "/api/v1/users",
             get(accounts::list_users).post(accounts::add_user),
         )
-        .route("/api/v1/users/{name}", delete(accounts::delete_user))
+        .route("/api/v1/users/{name}/delete", post(accounts::delete_user))
         .route(
             "/api/v1/users/{name}/password",
             post(accounts::reset_password),
