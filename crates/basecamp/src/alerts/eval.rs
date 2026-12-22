@@ -294,6 +294,15 @@ impl Engine {
         }
     }
 
+    /// Vergisst den Zustand im Speicher; der nächste Durchlauf baut ihn wie nach einem Neustart
+    /// aus der Datenbank neu auf (laufende Alarme übernehmen, Messwerte der letzten Mindestdauer
+    /// erneut auswerten). Nötig, wenn ein Durchlauf zurückgerollt wurde.
+    pub fn reset(&mut self) {
+        self.initialized = false;
+        self.rules.clear();
+        self.pairs.clear();
+    }
+
     /// Ein Durchlauf über alle Regeln und Scouts. Schreibt Alarme in die Datenbank (der Aufrufer
     /// hält eine Transaktion) und liefert, worüber benachrichtigt werden soll.
     pub fn tick(&mut self, conn: &Connection, now: i64) -> Result<Notices> {
@@ -648,9 +657,18 @@ fn eval_offline(
 ) -> Result<()> {
     let contact = scout.last_contact_ms.unwrap_or(scout.added_ms);
     let limit = rule.duration_ms().max(3 * poll_ms);
-    let offline = now - contact.max(started_ms) > limit;
+    let phase = pair.subjects.remove("");
+    // Die Schonfrist nach dem Start gilt nur für neue Alarme. Ein nach dem Neustart übernommener
+    // Alarm zählt allein mit dem letzten Kontakt – sonst wäre er sofort „behoben“ und feuerte nach
+    // Ablauf der Frist erneut.
+    let since = if matches!(phase, Some(Phase::Firing(_))) {
+        contact
+    } else {
+        contact.max(started_ms)
+    };
+    let offline = now - since > limit;
     let minutes = ((now - contact).max(0) / 60_000) as f64;
-    match (pair.subjects.remove(""), offline) {
+    match (phase, offline) {
         (Some(Phase::Firing(mut f)), true) => {
             f.dirty |= f.value != minutes;
             f.value = minutes;
@@ -1215,6 +1233,58 @@ mod tests {
         assert_eq!(w.events()[0].peak, Some(70.0));
         w.cpu(scout, T0 + 2 * MIN, &[10.0; 8]);
         assert_eq!(kinds(&w.tick(T0 + 4 * MIN)), [NoticeKind::Resolved]);
+    }
+
+    #[test]
+    fn restart_keeps_running_offline_alerts() {
+        let mut w = World::new();
+        let scout = w.scout(&[]);
+        w.contact(scout, T0 - 60 * MIN);
+        w.rule(Metric::Offline, 0.0, 5, Scope::All);
+        w.tick(T0 + MIN);
+        assert_eq!(kinds(&w.tick(T0 + 6 * MIN)), [NoticeKind::Firing]);
+
+        // Neustart: der Scout ist weiterhin offline, die Schonfrist gilt nicht für den Alarm.
+        w.engine = Engine::new(T0 + 10 * MIN, POLL);
+        assert!(
+            w.tick(T0 + 10 * MIN).is_empty(),
+            "übernommen, weder behoben noch neu gemeldet"
+        );
+        assert!(w.tick(T0 + 16 * MIN).is_empty());
+        let events = w.events();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!((events[0].ended_ms, events[0].value), (None, Some(76.0)));
+
+        w.contact(scout, T0 + 17 * MIN);
+        assert_eq!(kinds(&w.tick(T0 + 17 * MIN)), [NoticeKind::Resolved]);
+    }
+
+    #[test]
+    fn failed_tick_rebuilds_state_from_database() {
+        let mut w = World::new();
+        let scout = w.scout(&[]);
+        w.rule(Metric::Cpu, 50.0, 0, Scope::All);
+        w.cpu(scout, T0 - 10_000, &[60.0]);
+        // Benachrichtigt-Markierung schlägt fehl: Der Durchlauf wird zurückgerollt.
+        w.store
+            .conn
+            .execute_batch(
+                "CREATE TRIGGER fail BEFORE UPDATE OF notified ON alert_events
+                 BEGIN SELECT RAISE(ABORT, 'Platte voll'); END;",
+            )
+            .unwrap();
+        let failed = crate::alerts::tick_once(&mut w.engine, &mut w.store.conn, T0);
+        assert!(failed.is_err());
+        assert!(w.events().is_empty(), "zurückgerollt");
+
+        w.store.conn.execute_batch("DROP TRIGGER fail").unwrap();
+        let events =
+            crate::alerts::tick_once(&mut w.engine, &mut w.store.conn, T0 + 10_000).unwrap();
+        let notices: Vec<_> = events.iter().map(|(e, k)| (e.id, *k)).collect();
+        let stored = w.events();
+        assert_eq!(stored.len(), 1, "Alarm neu angelegt");
+        assert_eq!(notices, [(stored[0].id, NoticeKind::Firing)]);
+        assert!(stored[0].notified);
     }
 
     #[test]

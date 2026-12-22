@@ -187,10 +187,13 @@ PATCH  /api/v1/alert-rules/{id}      dieselben Felder, alle optional
 DELETE /api/v1/alert-rules/{id}      → 204; laufende Alarme der Regel enden
 GET    /api/v1/alert-channels        → Kanäle mit "url_masked" und "has_token", ohne URL und Token im Klartext
 POST   /api/v1/alert-channels        {"name", "kind": "webhook"|"ntfy"|"discord"|"slack"|"gotify", "url", "token"?, "enabled"?, "min_severity"?} → 201
-PATCH  /api/v1/alert-channels/{id}   dieselben Felder außer "kind"; leere bzw. fehlende "url" behält die alte, "token": null entfernt das Token
+PATCH  /api/v1/alert-channels/{id}   dieselben Felder außer "kind"; leere bzw. fehlende "url" behält die alte, "token": null entfernt das Token.
+                                      Bei geänderter "url" muss "token" mitkommen (neu oder null), sonst 400 – das
+                                      gespeicherte Token geht nie an eine andere URL.
 DELETE /api/v1/alert-channels/{id}   → 204
 POST   /api/v1/alert-channels/test   {"id"?, "kind"?, "url"?, "token"?} → Testnachricht (ein Versuch); 204 oder 502 mit Fehlertext.
-                                      Mit "id" gelten die gespeicherten Werte, soweit nicht überschrieben.
+                                      Mit "id" gelten die gespeicherten Werte, soweit nicht überschrieben; das gespeicherte
+                                      Token nur, solange die URL gleich bleibt (sonst 400 wie bei PATCH).
 ```
 Jeder Scout trägt `update`: `available_build` (neuerer Build für sein Target), `blocker` (`read_only`, `disabled`, `no_key`, `key_mismatch`), Stand des letzten Updates (`state` = `running` | `sent` | `done` | `failed`, `target_build`, `error`, `changed_ms`) und `failed_build` (vom Scout zurückgerollt). Alle Endpunkte außer den ersten vier verlangen eine Sitzung (sonst 401). Zeiten in Unix-Millisekunden (`t` in Sekunden, wie uPlot es erwartet). Ohne `step` wählt der Server ~600 Punkte. `disks` (Belegung je Mountpoint in %) sowie `cpu_max`/`mem_max` (Höchstwerte je Fenster) kommen nur mit, wenn `scout` gesetzt ist — die Übersicht braucht sie nicht. `source` nennt die Quelle (`raw`, `1m`, `10m`, `1h`), `step_ms` die tatsächliche Fensterbreite. Fehler kommen als `{"error": "…"}`.
 
@@ -198,15 +201,15 @@ Jeder Scout trägt `update`: `available_build` (neuerer Build für sein Target),
 
 Regeln, Auswertung und Benachrichtigungen liegen im Modul `crates/basecamp/src/alerts/` (`mod.rs` Typen und Task, `store.rs` Schema und SQL, `eval.rs` Auswertung, `notify.rs` Nachrichten und Versand, `http.rs` HTTP-Client, `api.rs` Endpunkte).
 
-- **Tabellen** (Migration 3):
+- **Tabellen** (Migration 3; IDs mit `AUTOINCREMENT`, damit gelöschte Regeln, Kanäle und Alarme ihre IDs nicht weitergeben):
   - `alert_rules`: Name, Metrik (`cpu`, `mem`, `swap`, `disk`, `load` je Kern, `offline`, `error`), optional Mountpoint (Disk) bzw. Fehlerart (`any`, `certificate`, `protocol`), Vergleich `above`/`below`, Schwelle, Dauer in Minuten, Geltungsbereich (alle Scouts, Tag oder ein Scout), Schwere `warning`/`critical`, `enabled`, `notify`.
   - `alert_channels`: Name, Dienst, URL, optional Token, `enabled`, Mindest-Schwere sowie Zeitpunkt der letzten Zustellung und des letzten Fehlers.
   - `alert_events`: ein Alarm je Regel, Scout und Subjekt (Mountpoint bei Disk-Regeln) mit Beginn, Auslösezeit, Ende samt Grund (`resolved`, `rule_changed`, `rule_disabled`, `rule_deleted`, `out_of_scope`, `vanished`), aktuellem Wert, Spitze, Detail und Bestätigung. Regelname, Metrik, Schwelle usw. werden mitkopiert, damit der Verlauf nach Änderungen an der Regel lesbar bleibt. Beendete Alarme werden nach 90 Tagen gelöscht.
   - Voreingestellt: „Scout offline“ (5 min), „Zertifikat des Scouts geändert“, „Disk fast voll“ (> 90 %), „CPU dauerhaft hoch“ und „RAM dauerhaft hoch“ (> 90 % seit 10 min).
-- **Auswertung:** ein Task im Takt des Pollers (5–30 s). Jeder Durchlauf läuft in einer Transaktion auf dem Schreib-Handle und liest je Regel und Scout die Messwerte ab einem Cursor, also nach **Zeitstempel der Messung**, nicht nach Eingangszeit. Liefert ein Scout nach einem Ausfall gepufferte Werte nach, wird der Zeitraum nachträglich korrekt bewertet; Alarme, die in diesem Rückstand ausgelöst und wieder behoben wurden, landen nur im Verlauf und lösen keine Benachrichtigung aus.
+- **Auswertung:** ein Task im Takt des Pollers (5–30 s). Jeder Durchlauf läuft in einer Transaktion auf dem Schreib-Handle und liest je Regel und Scout die Messwerte ab einem Cursor, also nach **Zeitstempel der Messung**, nicht nach Eingangszeit. Liefert ein Scout nach einem Ausfall gepufferte Werte nach, wird der Zeitraum nachträglich korrekt bewertet; Alarme, die in diesem Rückstand ausgelöst und wieder behoben wurden, landen nur im Verlauf und lösen keine Benachrichtigung aus. Scheitert ein Durchlauf (Schritt oder Commit), rollt die Transaktion zurück, die Zustände im Speicher werden verworfen und im nächsten Durchlauf wie nach einem Neustart aus der Datenbank neu aufgebaut; Benachrichtigungen gibt es nur nach erfolgreichem Commit.
   - **Zustände:** *ok* → *pending* (Schwelle überschritten, Dauer läuft) → *firing* (Dauer erreicht, Ereignis wird angelegt) → *resolved*. Eine Lücke von mehr als 5 min zwischen zwei Messwerten setzt *pending* zurück.
   - **Hysterese:** behoben erst, wenn der Wert um 5 Prozentpunkte (CPU, RAM, Swap), 2 Prozentpunkte (Disk) bzw. 10 % der Schwelle (Load) unter der Schwelle liegt, und zwar für die halbe Regeldauer, mindestens 1 und höchstens 5 Minuten. So flattern Alarme nicht.
-  - **Offline:** gemessen an `last_contact` (Uhr des Basecamps), mindestens drei Abfrageintervalle; nach einem Neustart des Basecamps beginnt die Frist neu. **Fehler** (z. B. geändertes Zertifikat) kommen aus `last_error` des Pollers.
+  - **Offline:** gemessen an `last_contact` (Uhr des Basecamps), mindestens drei Abfrageintervalle; nach einem Neustart des Basecamps beginnt die Frist für neue Alarme neu. Ein beim Neustart laufender Offline-Alarm wird übernommen und zählt weiter ab dem letzten Kontakt – er endet erst, wenn der Scout sich wieder meldet. **Fehler** (z. B. geändertes Zertifikat) kommen aus `last_error` des Pollers.
   - Ändern sich Metrik, Schwelle, Dauer oder Geltungsbereich einer Regel, werden ihre laufenden Alarme beendet und neu bewertet; Name, Schwere und Benachrichtigen lassen sie unberührt.
 - **Benachrichtigungen:** beim Auslösen und beim Beheben an alle aktiven Kanäle, deren Mindest-Schwere der Alarm erreicht (sofern die Regel `notify` hat). Dienste:
   - **Webhook:** `POST` mit JSON `{"event": "firing"|"resolved"|"test", "severity", "title", "message", "alert": {…}, "source": "fymonitoring"}`, optional `Authorization: Bearer <token>`.
@@ -214,8 +217,9 @@ Regeln, Auswertung und Benachrichtigungen liegen im Modul `crates/basecamp/src/a
   - **Discord** (Webhook mit Embed) und **Slack** (Incoming Webhook mit farbigem Anhang).
   - **Gotify:** `{server}/message` mit App-Token im Header `X-Gotify-Key`.
   - Versand in einer Warteschlange im Speicher, höchstens 4 parallel, je 10 s Verbindungs- und 15 s Antwort-Timeout. Bei Netzfehlern, 408, 429 und 5xx bis zu drei Wiederholungen nach 10 s, 1 min und 5 min; andere Fehler gelten als endgültig. Ergebnis und Fehlertext (ohne URL-Pfad und Token) stehen am Kanal.
+  - **Reihenfolge je Alarm und Kanal:** „Behoben“ kommt nie vor „Ausgelöst“ an. Wird der Alarm behoben, bevor die Auslöse-Meldung einen Versuch gestartet hat, entfallen beide. Läuft sie schon (Versuch unterwegs oder Wartezeit vor der nächsten Wiederholung), gibt es keine weiteren Wiederholungen; „Behoben“ folgt, sobald der laufende Versuch abgeschlossen ist.
   - **TLS:** rustls (ring) mit den Wurzelzertifikaten aus `webpki-roots`; das Basecamp hängt nicht vom Zertifikatsspeicher des Systems ab (wichtig für das distroless-Image).
-  - **Geheimnisse:** URLs und Tokens verlassen das Basecamp nur zum Versand. Die API zeigt URLs gekürzt (`https://host/…a7f2`) und Tokens gar nicht (`has_token`); Logs nennen nur den Kanalnamen und den Host.
+  - **Geheimnisse:** URLs und Tokens verlassen das Basecamp nur zum Versand. Die API zeigt URLs gekürzt (`https://host/…a7f2`) und Tokens gar nicht (`has_token`); Logs nennen nur den Kanalnamen und den Host. Das gespeicherte Token geht nur an die gespeicherte URL: Wer die URL ändert oder an eine andere URL testet, muss das Token neu eingeben oder entfernen.
   - Nur `http`/`https`-URLs ohne Zugangsdaten in der URL. Ziele im internen Netz sind erlaubt (z. B. Home Assistant) — jedes Konto kann damit Anfragen vom Basecamp aus auslösen.
 
 ## Web-UI

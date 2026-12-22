@@ -507,7 +507,8 @@ impl From<Channel> for ChannelView {
 }
 
 /// Anlegen: `name`, `kind`, `url` Pflicht. Ändern: fehlende Felder bleiben, `token: null`
-/// entfernt das Token; `kind` lässt sich nicht ändern.
+/// entfernt das Token; `kind` lässt sich nicht ändern. Bei geänderter URL muss `token` mitkommen
+/// (neu oder `null`), sonst ginge das gespeicherte Token an die neue URL.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct ChannelInput {
@@ -570,7 +571,7 @@ fn apply_channel(input: ChannelInput, base: Option<Channel>) -> Result<Channel, 
     }
     let url = match input.url {
         Some(u) if !u.trim().is_empty() => u.trim().to_owned(),
-        _ if !base.url.is_empty() => base.url,
+        _ if !base.url.is_empty() => base.url.clone(),
         _ => return Err(ApiError::bad_request("URL: bitte angeben")),
     };
     if url.len() > 2048 {
@@ -578,6 +579,13 @@ fn apply_channel(input: ChannelInput, base: Option<Channel>) -> Result<Channel, 
     }
     let token = match input.token {
         Some(t) => normalize_token(t)?,
+        // Das gespeicherte Token gehört zur gespeicherten URL. Ginge es ungefragt an eine neue,
+        // könnte jedes Konto es mit einer eigenen URL abgreifen (Test oder Ändern ohne Token).
+        None if base.token.is_some() && url != base.url => {
+            return Err(ApiError::bad_request(
+                "Token: Bei geänderter URL das Token neu eingeben oder entfernen",
+            ));
+        }
         None => base.token,
     };
     check_target(base.kind, &url, token.as_deref())?;
@@ -657,7 +665,8 @@ async fn delete_channel(
 }
 
 /// Testnachricht an einen gespeicherten Kanal (`id`) und/oder an Werte aus dem Formular, die noch
-/// nicht gespeichert sind. Fehlende URL bzw. Token kommen vom gespeicherten Kanal.
+/// nicht gespeichert sind. Eine fehlende URL kommt vom gespeicherten Kanal, ein fehlendes Token
+/// nur, wenn die URL gleich bleibt.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TestInput {
@@ -666,6 +675,21 @@ struct TestInput {
     url: Option<String>,
     #[serde(default, deserialize_with = "present")]
     token: Option<Option<String>>,
+}
+
+/// Ziel der Testnachricht; es gelten dieselben Regeln wie beim Ändern (Token nur an die
+/// gespeicherte URL).
+fn test_target(input: TestInput, base: Option<Channel>) -> Result<Channel, ApiError> {
+    apply_channel(
+        ChannelInput {
+            name: Some("Test".into()),
+            kind: input.kind,
+            url: input.url,
+            token: input.token,
+            ..ChannelInput::default()
+        },
+        base,
+    )
 }
 
 async fn test_channel(
@@ -682,16 +706,7 @@ async fn test_channel(
         ),
         None => None,
     };
-    let channel = apply_channel(
-        ChannelInput {
-            name: Some("Test".into()),
-            kind: input.kind,
-            url: input.url,
-            token: input.token,
-            ..ChannelInput::default()
-        },
-        base,
-    )?;
+    let channel = test_target(input, base)?;
     state
         .alerts
         .notifier
@@ -812,6 +827,76 @@ mod tests {
         ] {
             let c: ChannelInput = serde_json::from_str(bad).unwrap();
             assert!(apply_channel(c, None).is_err(), "{bad}");
+        }
+    }
+
+    async fn rejected(result: Result<Channel, ApiError>) -> (StatusCode, String) {
+        use axum::response::IntoResponse;
+        use http_body_util::BodyExt;
+        let Err(e) = result else { panic!("angenommen") };
+        let response = e.into_response();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, json["error"].as_str().unwrap().to_owned())
+    }
+
+    #[tokio::test]
+    async fn stored_token_only_for_stored_url() {
+        let stored = Channel {
+            id: 1,
+            token: Some("geheim".into()),
+            ..apply_channel(
+                serde_json::from_str(
+                    r#"{"name": "Hook", "kind": "webhook", "url": "https://h.example/hook"}"#,
+                )
+                .unwrap(),
+                None,
+            )
+            .ok()
+            .unwrap()
+        };
+        let patch =
+            |json: &str| apply_channel(serde_json::from_str(json).unwrap(), Some(stored.clone()));
+        let test =
+            |json: &str| test_target(serde_json::from_str(json).unwrap(), Some(stored.clone()));
+
+        // Fremde URL ohne Token: abgelehnt, beim Ändern wie beim Testen.
+        for result in [
+            patch(r#"{"url": "https://evil.example/x"}"#),
+            test(r#"{"id": 1, "url": "https://evil.example/x"}"#),
+            patch(r#"{"url": "https://h.example/hook/anders"}"#),
+        ] {
+            let (status, message) = rejected(result).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                message,
+                "Token: Bei geänderter URL das Token neu eingeben oder entfernen"
+            );
+        }
+
+        // Neues Token oder ausdrücklich keins: erlaubt, das alte geht nicht mit.
+        let c = patch(r#"{"url": "https://neu.example/x", "token": "neu"}"#)
+            .ok()
+            .unwrap();
+        assert_eq!(c.token.as_deref(), Some("neu"));
+        let c = test(r#"{"id": 1, "url": "https://neu.example/x", "token": null}"#)
+            .ok()
+            .unwrap();
+        assert_eq!((c.url.as_str(), c.token), ("https://neu.example/x", None));
+
+        // Gleiche URL (auch mit Leerraum) oder keine: das gespeicherte Token bleibt.
+        for result in [
+            patch(r#"{"name": "neu"}"#),
+            patch(r#"{"url": " https://h.example/hook "}"#),
+            test(r#"{"id": 1}"#),
+            test(r#"{"id": 1, "url": ""}"#),
+        ] {
+            let c = result.ok().unwrap();
+            assert_eq!(
+                (c.url.as_str(), c.token.as_deref()),
+                ("https://h.example/hook", Some("geheim"))
+            );
         }
     }
 }
