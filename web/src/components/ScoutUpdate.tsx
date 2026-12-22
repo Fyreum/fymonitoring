@@ -239,7 +239,7 @@ function Blocked({ detail, mode, offline }: { detail: ScoutDetail; mode: Mode; o
         <span className="font-medium text-fg">Nicht möglich:</span> {BLOCKER_TEXT[blocker]}
       </p>
       {blocker === "read_only" && (
-        <CommandBlock command={`sudo /opt/fyscout/fyscout trust ${fingerprint}`} />
+        <CommandBlock command={`sudo -u fyscout /opt/fyscout/fyscout trust ${fingerprint}`} />
       )}
     </div>
   );

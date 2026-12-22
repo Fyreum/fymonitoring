@@ -97,7 +97,7 @@ fybasecamp user list
 fybasecamp user remove <name>
 ```
 
-In der Web-UI unter **Einstellungen** lassen sich weitere Konten anlegen, löschen und deren Passwörter neu setzen (bestätigt mit dem eigenen Passwort), die eigenen Sitzungen einzeln oder alle anderen abmelden und die Werte aus `basecamp.toml` samt Fingerprint nachlesen. Geändert wird die Konfiguration in der Datei; sie gilt nach einem Neustart.
+In der Web-UI unter **Einstellungen** lassen sich weitere Konten anlegen, löschen und deren Passwörter neu setzen (jeweils bestätigt mit dem eigenen Passwort), die eigenen Sitzungen einzeln oder alle anderen abmelden und die Werte aus `basecamp.toml` samt Fingerprint nachlesen. Geändert wird die Konfiguration in der Datei; sie gilt nach einem Neustart.
 
 Ohne `--config` sucht `fybasecamp` die Konfiguration in `$FYBASECAMP_CONFIG`, `./basecamp.toml` und `/etc/fybasecamp/basecamp.toml`. Als root angelegte Dateien übergibt es dem Besitzer des Datenverzeichnisses.
 
@@ -168,7 +168,7 @@ Das Basecamp verteilt die Scout-Builds aus seinem Scout-Verzeichnis (`scout_dir`
 3. **Neue Scout-Builds ins Basecamp:** das Release-Archiv wie oben installieren – oder nur `scout/<target>/fyscout` und `fyscout.sig` nach `scout_dir` kopieren. Das Basecamp erkennt sie ohne Neustart.
 4. **Einspielen:** In Übersicht und Scout-Liste tragen veraltete Scouts „Update verfügbar“. Auf der Detailseite „Jetzt aktualisieren“: Der Scout prüft Signatur, Target und Build, tauscht das Binary und startet neu; die nächste Abfrage zeigt den neuen Build. Mit `auto_update_scouts = true` in `basecamp.toml` geschieht das automatisch.
 
-Nicht möglich ist ein Update, wenn der Scout beim Einrichten nur Lesen erlaubt hat (`--readonly`, ändern mit `sudo /opt/fyscout/fyscout trust <fingerprint>`), `allow_updates = false` in `/etc/fyscout/config.toml` steht oder der Scout ohne bzw. mit anderem Schlüssel gebaut wurde – die Web-UI nennt jeweils den Grund.
+Nicht möglich ist ein Update, wenn der Scout beim Einrichten nur Lesen erlaubt hat (`--readonly`, ändern mit `sudo -u fyscout /opt/fyscout/fyscout trust <fingerprint>`), `allow_updates = false` in `/etc/fyscout/config.toml` steht oder der Scout ohne bzw. mit anderem Schlüssel gebaut wurde – die Web-UI nennt jeweils den Grund.
 
 Kommt ein neuer Build nicht hoch, stellt der Scout nach drei gescheiterten Starts den vorherigen wieder her (`ExecStartPre` in `fyscout.service`, Details in [docs/TECHSTACK.md](docs/TECHSTACK.md#updates)); die Web-UI zeigt das Update dann als zurückgerollt. Auf dem Server:
 

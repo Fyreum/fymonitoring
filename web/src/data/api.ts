@@ -260,8 +260,12 @@ export const api = {
   /** `current`: Passwort des angemeldeten Kontos zur Bestätigung */
   addUser: (name: string, password: string, current: string) =>
     request<ApiAccount>("/api/v1/users", { method: "POST", body: { name, password, current } }),
-  deleteUser: (name: string) =>
-    request<void>(`/api/v1/users/${encodeURIComponent(name)}`, { method: "DELETE" }),
+  /** POST statt DELETE, weil die Bestätigung `current` als Body mitgeht. */
+  deleteUser: (name: string, current: string) =>
+    request<void>(`/api/v1/users/${encodeURIComponent(name)}/delete`, {
+      method: "POST",
+      body: { current },
+    }),
   /** Setzt das Passwort eines anderen Kontos und beendet dessen Sitzungen. */
   resetPassword: (name: string, password: string, current: string) =>
     request<void>(`/api/v1/users/${encodeURIComponent(name)}/password`, {

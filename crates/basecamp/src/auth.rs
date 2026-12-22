@@ -45,7 +45,7 @@ const MAX_USERNAME_CHARS: usize = 64;
 const MAX_USER_AGENT_BYTES: usize = 512;
 
 /// Fehlversuche je IP (IPv6: je /64) und Zeitfenster.
-const MAX_FAILURES: u32 = 10;
+pub(crate) const MAX_FAILURES: u32 = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 /// argon2id braucht ~19 MiB je Berechnung; mehr parallel lohnt nicht und kostet RAM.
 const PARALLEL_HASHES: usize = 2;

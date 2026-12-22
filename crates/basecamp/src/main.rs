@@ -146,6 +146,8 @@ fn fingerprint(config_path: &Path) -> Result<(), String> {
 /// Gehört das Datenverzeichnis dem Dienst-Benutzer, bekommen von root angelegte Dateien
 /// (Datenbank, Zertifikat, Schlüssel) denselben Besitzer – sonst könnte der Dienst sie nach
 /// `sudo fybasecamp user add …` nicht mehr schreiben. Ohne root-Rechte ändert sich nichts.
+/// `lchown`: Das Verzeichnis gehört dem Dienst; ein zwischen Prüfung und Änderung abgelegter
+/// Symlink lenkt root nicht auf eine fremde Datei.
 pub fn align_ownership(data_dir: &Path) {
     #[cfg(unix)]
     {
@@ -159,7 +161,7 @@ pub fn align_ownership(data_dir: &Path) {
         for entry in entries.flatten() {
             let Ok(meta) = entry.metadata() else { continue };
             if meta.is_file() && (meta.uid() != dir.uid() || meta.gid() != dir.gid()) {
-                let _ = std::os::unix::fs::chown(entry.path(), Some(dir.uid()), Some(dir.gid()));
+                let _ = std::os::unix::fs::lchown(entry.path(), Some(dir.uid()), Some(dir.gid()));
             }
         }
     }

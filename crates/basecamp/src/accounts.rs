@@ -1,8 +1,9 @@
 //! Konten, eigene Sitzungen und Basecamp-Konfiguration für die Seite „Einstellungen“.
 //!
 //! - Alle Konten sind gleichberechtigt: jedes darf Konten anlegen, löschen und deren Passwort
-//!   neu setzen. Anlegen und Passwort setzen verlangen das eigene Passwort – sonst könnte, wer
-//!   nur ein Sitzungs-Cookie erbeutet, sich ein dauerhaftes Konto verschaffen.
+//!   neu setzen. Alle drei verlangen das eigene Passwort – sonst könnte, wer nur ein
+//!   Sitzungs-Cookie erbeutet, sich ein dauerhaftes Konto verschaffen oder alle anderen Konten
+//!   löschen. Ein falsches Passwort zählt als Fehlversuch wie beim Login.
 //! - Das eigene Konto lässt sich hier nicht löschen (dafür braucht es ein zweites Konto oder
 //!   `fybasecamp user remove`), das letzte Konto nie.
 //! - Sitzungen werden über eine zufällige `id` angesprochen; der Token-Hash bleibt intern.
@@ -109,12 +110,27 @@ pub async fn add_user(
     ))
 }
 
-/// `DELETE /api/v1/users/{name}` – nie das eigene und nie das letzte Konto.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteAccount {
+    /// Passwort des angemeldeten Kontos zur Bestätigung
+    current: String,
+}
+
+/// `POST /api/v1/users/{name}/delete` – nie das eigene und nie das letzte Konto.
+///
+/// Bewusst `POST` mit JSON-Body statt `DELETE`: Ein Body bei `DELETE` hat keine festgelegte
+/// Bedeutung (RFC 9110) und wird von manchen Proxies verworfen. So passt der Endpunkt zu
+/// `POST /users` und `POST /users/{name}/password`, die das eigene Passwort ebenso als
+/// `current` erwarten.
 pub async fn delete_user(
     State(state): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Extension(session): Extension<CurrentSession>,
     Path(name): Path<String>,
+    Json(body): Json<DeleteAccount>,
 ) -> Result<StatusCode, ApiError> {
+    auth::confirm_password(&state, peer.ip(), session.user_id, body.current).await?;
     let user_id = session.user_id;
     let target = name.clone();
     match state
@@ -324,4 +340,171 @@ pub async fn basecamp_config(State(state): State<Shared>) -> Json<ConfigView> {
         database_bytes,
         known_scout_targets: crate::install::SCOUT_TARGETS,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::IpAddr;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::alerts::Alerts;
+    use crate::auth::{Auth, MAX_FAILURES, hash_password};
+    use crate::config::Config;
+    use crate::poller::Pollers;
+    use crate::store::Db;
+    use crate::updates::Updater;
+
+    const PASSWORD: &str = "richtig-geheim";
+
+    /// Basecamp mit den Konten `admin` (angemeldet), `bob` und `carol`.
+    async fn state(dir: &FsPath) -> (Shared, CurrentSession) {
+        let config = Config {
+            data_dir: dir.to_path_buf(),
+            ..Config::default()
+        };
+        let db = Db::open(&config.db_path()).unwrap();
+        let hash = hash_password(PASSWORD).unwrap();
+        let admin = db
+            .write(move |s| {
+                let admin = s.create_user("admin", &hash, 1)?;
+                s.create_user("bob", &hash, 1)?;
+                s.create_user("carol", &hash, 1)?;
+                Ok(admin)
+            })
+            .await
+            .unwrap();
+        let identity = Arc::new(fy_tls::load_or_create(dir, "fybasecamp").unwrap());
+        let updater = Updater::new(db.clone(), identity.clone(), config.scout_dir(), false);
+        let poll = Duration::from_secs(10);
+        let state = Arc::new(ApiState {
+            pollers: Pollers::new(db.clone(), identity.clone(), updater.clone(), poll),
+            alerts: Alerts::new(db.clone(), poll).unwrap(),
+            db,
+            updater,
+            fingerprint: identity.fingerprint,
+            poll_interval_secs: 10,
+            scout_dir: config.scout_dir(),
+            auth: Auth::new().unwrap(),
+            retention: config.retention(),
+            config_path: dir.join("basecamp.toml"),
+            config,
+        });
+        let session = CurrentSession {
+            user_id: admin,
+            name: "admin".into(),
+            token_hash: String::new(),
+        };
+        (state, session)
+    }
+
+    async fn delete(
+        state: &Shared,
+        session: &CurrentSession,
+        ip: &str,
+        name: &str,
+        current: &str,
+    ) -> StatusCode {
+        let peer = SocketAddr::new(ip.parse::<IpAddr>().unwrap(), 40000);
+        match delete_user(
+            State(state.clone()),
+            ConnectInfo(peer),
+            Extension(session.clone()),
+            Path(name.into()),
+            Json(DeleteAccount {
+                current: current.into(),
+            }),
+        )
+        .await
+        {
+            Ok(status) => status,
+            Err(e) => e.into_response().status(),
+        }
+    }
+
+    async fn exists(state: &Shared, name: &'static str) -> bool {
+        state
+            .db
+            .read(move |s| s.user_by_name(name))
+            .await
+            .unwrap()
+            .is_some()
+    }
+
+    #[tokio::test]
+    async fn delete_requires_own_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, session) = state(dir.path()).await;
+        let ip = "10.0.0.1";
+
+        assert_eq!(
+            delete(&state, &session, ip, "bob", "falsch").await,
+            StatusCode::FORBIDDEN
+        );
+        assert!(exists(&state, "bob").await, "Konto bleibt");
+        assert_eq!(
+            delete(&state, &session, ip, "bob", PASSWORD).await,
+            StatusCode::NO_CONTENT
+        );
+        assert!(!exists(&state, "bob").await);
+
+        // Erst das Passwort, dann die übrigen Prüfungen.
+        assert_eq!(
+            delete(&state, &session, ip, "niemand", PASSWORD).await,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            delete(&state, &session, ip, "admin", PASSWORD).await,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            delete(&state, &session, ip, "niemand", "falsch").await,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_counts_as_failed_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, session) = state(dir.path()).await;
+        let ip = "10.0.0.2";
+        let peer = SocketAddr::new(ip.parse::<IpAddr>().unwrap(), 40000);
+
+        // Fehlversuche beim Anlegen und beim Löschen teilen sich den Zähler je IP.
+        let wrong_add = NewAccount {
+            name: "eve".into(),
+            password: "noch-geheimer".into(),
+            current: "falsch".into(),
+        };
+        let added = add_user(
+            State(state.clone()),
+            ConnectInfo(peer),
+            Extension(session.clone()),
+            Json(wrong_add),
+        )
+        .await;
+        assert_eq!(
+            added.err().unwrap().into_response().status(),
+            StatusCode::FORBIDDEN
+        );
+        for _ in 1..MAX_FAILURES {
+            assert_eq!(
+                delete(&state, &session, ip, "bob", "falsch").await,
+                StatusCode::FORBIDDEN
+            );
+        }
+        assert_eq!(
+            delete(&state, &session, ip, "bob", PASSWORD).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "gesperrt, auch mit richtigem Passwort"
+        );
+        assert!(exists(&state, "bob").await);
+
+        // Andere IP: nicht betroffen; ein Erfolg setzt deren Zähler zurück.
+        assert_eq!(
+            delete(&state, &session, "10.0.0.3", "carol", PASSWORD).await,
+            StatusCode::NO_CONTENT
+        );
+        assert!(!exists(&state, "carol").await);
+    }
 }

@@ -516,42 +516,63 @@ export function DeleteAccountDialog({
   account,
   onClose,
   demo,
+  userName,
   onChanged,
-}: Omit<DialogProps, "open"> & { account: ApiAccount | null; onChanged: () => void }) {
+}: Omit<DialogProps, "open"> & {
+  account: ApiAccount | null;
+  userName: string;
+  onChanged: () => void;
+}) {
   return (
     <Dialog open={account != null} onClose={onClose} title="Konto löschen">
       {account && (
-        <DeleteAccountBody account={account} demo={demo} onClose={onClose} onChanged={onChanged} />
+        <DeleteAccountForm
+          account={account}
+          demo={demo}
+          userName={userName}
+          onClose={onClose}
+          onChanged={onChanged}
+        />
       )}
     </Dialog>
   );
 }
 
-function DeleteAccountBody({
+function DeleteAccountForm({
   account,
   demo,
+  userName,
   onClose,
   onChanged,
 }: {
   account: ApiAccount;
   demo: boolean;
+  userName: string;
   onClose: () => void;
   onChanged: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const formId = useId();
+  const [current, setCurrent] = useState("");
+  const [errors, setErrors] = useState<Errors>({});
+  const [saving, setSaving] = useState(false);
 
-  async function remove() {
-    if (demo) return;
-    setBusy(true);
-    setError(null);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const found: Errors = {};
+    if (!current) found.current = "Zur Bestätigung das eigene Passwort eingeben.";
+    setErrors(found);
+    if (hasErrors(found) || demo) return;
+
+    setSaving(true);
     try {
-      await api.deleteUser(account.name);
+      await api.deleteUser(account.name, current);
       onChanged();
       onClose();
     } catch (err) {
-      setError(errorText(err));
-      setBusy(false);
+      // 409 (eigenes oder letztes Konto) betrifft kein Feld, sondern das Löschen selbst.
+      const found = errorsFor(err);
+      setErrors(found.name ? { form: found.name } : found);
+      setSaving(false);
     }
   }
 
@@ -565,25 +586,27 @@ function DeleteAccountBody({
   return (
     <>
       <DialogBody>
-        <div className="flex flex-col gap-4 text-sm text-fg-secondary">
-          <p>
+        <form id={formId} onSubmit={submit} noValidate className="flex flex-col gap-4">
+          <p className="text-sm text-fg-secondary">
             Das Konto <strong className="font-medium text-fg">{account.name}</strong> wird gelöscht.{" "}
             {sessions} Scouts und Messwerte bleiben erhalten.
           </p>
-          {error && (
-            <Notice tone="danger" icon={AlertTriangle}>
-              {error}
-            </Notice>
-          )}
-          {demo && <Notice tone="info">{DEMO_HINT}</Notice>}
-        </div>
+          <UsernameHint name={userName} />
+          <ConfirmField
+            userName={userName}
+            value={current}
+            onChange={setCurrent}
+            error={errors.current}
+          />
+          <FormNotices errors={errors} demo={demo} />
+        </form>
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" onClick={onClose}>
           Abbrechen
         </Button>
-        <Button variant="danger" onClick={remove} disabled={busy || demo}>
-          {busy && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
+        <Button variant="danger" type="submit" form={formId} disabled={saving || demo}>
+          {saving && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
           Konto löschen
         </Button>
       </DialogFooter>
