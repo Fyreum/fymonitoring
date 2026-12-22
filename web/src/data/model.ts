@@ -57,8 +57,6 @@ export interface Scout {
   lastSeenMs: number | null;
   /** Letzter Abruffehler des Basecamps, null wenn der letzte Abruf geklappt hat */
   error: string | null;
-  /** Load (1 Min.) des letzten Messwerts */
-  load1: number | null;
   cores: number;
   memTotalBytes: number;
   disks: DiskInfo[];

@@ -332,7 +332,6 @@ function toScout(s: ApiScout, series: ApiSeries): Scout {
     tags: s.tags,
     lastSeenMs: s.last_contact_ms,
     error: s.last_error,
-    load1: s.latest?.load1 ?? null,
     cores: s.latest?.cores ?? 0,
     memTotalBytes: s.latest?.mem_total ?? 0,
     disks: s.disks.map((d) => ({

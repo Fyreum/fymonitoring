@@ -9,20 +9,19 @@ import {
   Plus,
   Settings,
   Sun,
-  Table2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef } from "react";
 
 import { useCurrentFleet, type ScoutRow } from "../data/fleetContext";
 import { THRESHOLDS } from "../data/model";
-import { matchesSearch, rowMetrics, sortRows } from "../data/scoutFilters";
+import { matchesSearch, rowMetrics, sortByName } from "../data/scoutRows";
 import { useActiveAlerts } from "../data/useAlerts";
 import { formatRelative } from "../format";
 import { Link, paths, useRoute } from "../router";
 import { ALERT_BOX_ID, closePopovers, PROFILE_ID, SIDEBAR_ID, useShell } from "../shell";
 import { useTheme, type ThemePreference } from "../theme";
 import { AlertCountBadge } from "./AlertParts";
-import { SearchField } from "./ScoutParts";
+import { SearchField } from "./FormFields";
 import { Button, MiniMeter, Segmented, StatusDot, statusLabel } from "./ui";
 
 /** Logo-Kachel und Wortmarke, ohne Link (z. B. auf der Anmeldeseite) */
@@ -184,17 +183,8 @@ export function Sidebar({
             <LayoutGrid {...icon} />
             Übersicht
           </Link>
-          <div className="flex items-center gap-0.5">
-            <SearchField value={query} onChange={setQuery} placeholder="Suchen" />
-            <Link
-              to={paths.scouts()}
-              aria-label="Alle Scouts als Tabelle"
-              title="Alle Scouts als Tabelle"
-              aria-current={route.page === "scouts" ? "page" : undefined}
-              className={`${ICON_BUTTON} ml-1 aria-[current]:bg-surface-raised aria-[current]:text-fg`}
-            >
-              <Table2 {...icon} />
-            </Link>
+          <div className="flex items-center gap-1.5">
+            <SearchField value={query} onChange={setQuery} />
             <IconButton label="Scout hinzufügen" onClick={openAddScout}>
               <Plus {...icon} />
             </IconButton>
@@ -228,12 +218,7 @@ function ScoutCards({ query, activeId }: { query: string; activeId: string | nul
   const { rows, source, nowMs, error } = useCurrentFleet();
   const { openAddScout } = useShell();
   const shown = useMemo(
-    () =>
-      sortRows(
-        rows.filter((r) => matchesSearch(r.scout, query)),
-        "name",
-        "asc",
-      ),
+    () => sortByName(rows.filter((r) => matchesSearch(r.scout, query))),
     [rows, query],
   );
 

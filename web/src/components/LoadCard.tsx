@@ -1,6 +1,6 @@
 import type { ScoutRow } from "../data/fleetContext";
 import { THRESHOLDS } from "../data/model";
-import { rowMetrics } from "../data/scoutFilters";
+import { rowMetrics } from "../data/scoutRows";
 import { Link, paths } from "../router";
 import { Card, CardHeader, UsageBar } from "./ui";
 

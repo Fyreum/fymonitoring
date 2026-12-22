@@ -1,4 +1,4 @@
-// Aktueller Stand aller Scouts, einmal geladen für Seitenleiste, Übersicht, Tabelle und
+// Aktueller Stand aller Scouts, einmal geladen für Seitenleiste, Übersicht und
 // Detailseite. Zeitreihen über längere Zeiträume laden die Seiten selbst.
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";

@@ -114,7 +114,7 @@ Regeln: Linien 1.5 px; Flächen als Verlauf von 28 % → 0 % der Serienfarbe; nu
 
 ### Navigation
 Seitenleiste links, keine Top-Navigation.
-- **Aufbau (272 px, `bg`, 1 px `border` rechts):** Kopf (56 px) mit Einklappen-Icon, Logo-Kachel (28 px, `primary`, Radius 9) und Wortmarke; „Übersicht“ als Zeile (36 px, aktiv `surface-raised`); Suchfeld, daneben Icon-Buttons „Alle Scouts als Tabelle“ und „Scout hinzufügen“; darunter scrollend die Scouts als Karten; Fußzeile mit Icon-Buttons (36 px, rund) für Einstellungen und Profil links, „5/6 online“ in Mono und Glocke rechts.
+- **Aufbau (272 px, `bg`, 1 px `border` rechts):** Kopf (56 px) mit Einklappen-Icon, Logo-Kachel (28 px, `primary`, Radius 9) und Wortmarke; „Übersicht“ als Zeile (36 px, aktiv `surface-raised`); Suchfeld, daneben der Icon-Button „Scout hinzufügen“; darunter scrollend die Scouts als Karten; Fußzeile mit Icon-Buttons (36 px, rund) für Einstellungen und Profil links, „5/6 online“ in Mono und Glocke rechts.
 - **Scout-Karte:** `surface`, Radius `tile`, 6 px Abstand. Statuspunkt, Name, Update-Icon in `warning-fg`, rechts der Status als Text (bei „Online“ nur für Screenreader); Hostname in Mono; CPU, RAM und vollste Disk als Mini-Anzeige (11 px, Balken 4 px, Farbe je Schwellenwert). Offline steht statt der Werte „Zuletzt erreicht vor …“. Aktiv `surface-raised` mit `border-strong` und `aria-current="page"`. Sortiert nach Name, damit nichts springt.
 - **Unter `lg`:** dieselbe Leiste als Schublade (natives Popover, max. 300 px, Backdrop Schwarz 55 %), geöffnet über eine Kopfzeile (56 px) mit Menü-Icon, Logo und Glocke. Eingeklappt auf dem Desktop erscheint dieselbe Kopfzeile; der Zustand liegt in `localStorage` (`fy-sidebar-collapsed`).
 - **Umbrüche der Inhalte** richten sich nach der Breite neben der Leiste: Container-Queries (`@2xl`, `@4xl`, `@6xl`) statt Viewport-Breakpoints.
@@ -145,11 +145,6 @@ Titel + Untertitel links, Aktionen rechts; darunter Chart; Legende als Mono-Zeil
 ### Nutzungsbalken
 Höhe 6 px, Track `surface-raised`, Füllung je Schwellenwert neutral (`fg-secondary`) → `warning` → `danger`, Wert rechts in Mono.
 
-### Scout-Tabelle (Seite „Scouts“, über das Tabellen-Icon der Seitenleiste)
-Kopf wie die Übersicht (Eyebrow mit Anzahl, H1, rechts „Scout hinzufügen“ als Primary). Eine Karte mit Filter-Leiste: Status-Chips und Suchfeld, darunter Tag-Chips (Mono, Mehrfachauswahl, Scouts müssen alle gewählten Tags tragen; Zähler = Treffer, wenn der Tag dazukommt) und eine Zeile mit Trefferzahl und „Filter zurücksetzen“ (Ghost).
-- Breit: Tabelle, Haarlinien zwischen Zeilen, Hover `surface-hover`, Spalten Scout, Status (Badge), CPU, RAM, Disk (vollste, Mountpoint in Mono darunter), Load (`1,33 / 4` Kerne), Version, Zuletzt, Tags. Spaltenköpfe sind Sortier-Buttons im Eyebrow-Stil; die aktive Spalte in `fg` mit Pfeil, `aria-sort` am `th`. „Update verfügbar“ steht hier nur als Icon-Badge. Unter `@4xl` entfallen Status (nur Punkt) und Load, unter `@6xl` die Tags.
-- Mobil: Sortierauswahl (Pill-Select + Richtungs-Button in `surface-raised`) über Karten (`surface-raised`, Radius `tile`) mit denselben Werten samt Load und Tags (Tag-Pills dort in `surface`, weil die Karte schon `surface-raised` ist).
-
 ### Einstellungen
 Breiter Dialog (max. 1040 × 760 px), keine eigene Seite. Links die Abschnitte in Gruppen (212 px, Zeilen 36 px, aktiv `surface-raised`), rechts genau ein Abschnitt; mobil statt der Liste ein Auswahlfeld. Gruppen: Zugang (Konto, Sitzungen, Konten), Alarme (Regeln, Benachrichtigungen, Verlauf), System (Basecamp). Weitere Dialoge (z. B. „Passwort ändern“, „Regel bearbeiten“) liegen darüber; Escape schließt nur den obersten.
 - Listen (Sitzungen, Konten): randlose Zeilen mit Haarlinie, links ein 36-px-Kreis (`surface-raised`, Geräte-Icon bzw. Initiale), Name mit kleinem Badge („Diese Sitzung“ in Success, „Angemeldet“ neutral), darunter eine Meta-Zeile, deren Teile durch `·` in `fg-muted` getrennt sind; Aktionen rechts als Ghost bzw. Ghost-Danger (mobil nur Icon).
@@ -157,7 +152,7 @@ Breiter Dialog (max. 1040 × 760 px), keine eigene Seite. Links die Abschnitte i
 - Aktionen für andere Konten verlangen im Dialog das eigene Passwort, abgesetzt durch eine Trennlinie unter den Feldern für das andere Konto.
 
 ### Scout-Detailseite
-Zurück-Link über dem Kopf („Scouts“ samt Filtern bei Herkunft aus der Tabelle, sonst „Übersicht“); Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt. Spitzen je Zeitfenster (CPU, ab 24 Stunden) als dünne Linie in der Metrikfarbe mit 40 % Deckkraft.
+Zurück-Link „Übersicht“ über dem Kopf; Kopf mit Status-Badge, Name (H1), Hostname · Adresse in Mono und Tags; Aktionen rechts (Bearbeiten als Secondary, Entfernen als Ghost-Danger), mobil darunter. Danach KPI-Kacheln (CPU, RAM, Load, Netzwerk; mobil 2 × 2), Überschrift „Verlauf“ mit Zeitraum-Segment, Chart-Karten im 2-Spalten-Raster (mobil 1 Spalte) und eine Details-Karte als Definitionsliste. Fehler beim Abfragen als Fehler-Hinweis mit „Erneut versuchen“ direkt unter dem Kopf. Sekundäre Reihen (Swap, Gesendet) und Referenzlinien (Kerne, in `fg-muted`) gestrichelt. Spitzen je Zeitfenster (CPU, ab 24 Stunden) als dünne Linie in der Metrikfarbe mit 40 % Deckkraft.
 
 ### Anmeldung
 Eigene Seite ohne Navigation: Logo und Farbschema oben, darunter eine Karte (max. 400 px, Innenabstand 24 px) mit Titel (20 px / 600), kurzem Text, Feldern und vollbreitem Primary-Button. Fehler als Fehler-Hinweis über dem Button, Hinweise zur CLI klein in `fg-muted`. Desktop vertikal zentriert, mobil oben.
@@ -165,8 +160,8 @@ Eigene Seite ohne Navigation: Logo und Farbschema oben, darunter eine Karte (max
 ### Profil
 Popover über dem Profil-Icon der Seitenleiste (`surface`, 1 px `border`, Radius `tile`, Overlay-Schatten, 272 px breit): Initiale im 36-px-Kreis mit Name, Zeile „Farbschema“ mit dem Segment-Control Auto/Hell/Dunkel (nur Icons), Einträge „Passwort ändern“ und „Abmelden“ (Höhe 40, Icon in `fg-secondary`, Hover `surface-hover`).
 
-### Filter-Leiste
-Suchfeld (`surface-sunken`, Radius Pill, Höhe 36, Lupe links) + Filter-Chips (Outline-Pill; aktiv `surface-raised` + `fg`, Zähler in Mono).
+### Suchfeld
+`surface-sunken`, 1 px `border`, Radius Pill, Höhe 36, Lupe links, Leeren-Icon rechts. Sucht in Name, Hostname, Adresse und Tags.
 
 ### Badges
 - Status: siehe 2.2.

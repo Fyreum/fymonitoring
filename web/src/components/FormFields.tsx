@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Search, X } from "lucide-react";
 import { useId, type ComponentPropsWithoutRef, type ReactNode } from "react";
 
 /** Auswahlfeld im Stil von `TextField`; `compact` = Pill mit 36 px für Filterleisten. */
@@ -103,5 +103,35 @@ export function FieldGroup({
       {children}
       {hint && <p className="text-xs text-fg-secondary">{hint}</p>}
     </div>
+  );
+}
+
+/** Suche in der Seitenleiste */
+export function SearchField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="relative flex h-9 w-full min-w-0 items-center">
+      <Search
+        className="pointer-events-none absolute left-3 size-4 text-fg-muted"
+        aria-hidden="true"
+      />
+      <input
+        type="search"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="Suchen"
+        aria-label="Scouts durchsuchen (Name, Host oder Tag)"
+        className="h-full w-full rounded-full border border-border bg-surface-sunken pr-9 pl-9 text-sm text-fg placeholder:text-fg-muted focus:border-border-strong focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+      />
+      {value && (
+        <button
+          type="button"
+          onClick={() => onChange("")}
+          aria-label="Suche leeren"
+          className="absolute right-2 grid size-6 place-items-center rounded-full text-fg-muted hover:bg-surface-hover hover:text-fg"
+        >
+          <X className="size-3.5" />
+        </button>
+      )}
+    </label>
   );
 }

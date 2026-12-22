@@ -8,7 +8,6 @@ import type { Range } from "./data/ranges";
 import { ActiveAlertsProvider } from "./data/useAlerts";
 import { Overview } from "./pages/Overview";
 import { ScoutDetailPage } from "./pages/ScoutDetail";
-import { ScoutsPage } from "./pages/Scouts";
 import { SignInPage } from "./pages/SignIn";
 import { Link, paths, useRoute } from "./router";
 
@@ -21,7 +20,6 @@ export function App() {
   const signedOut = session.kind === "signedOut";
   useEffect(() => {
     if (signedOut) document.title = "Anmelden · FyMonitoring";
-    else if (route.page === "scouts") document.title = "Scouts · FyMonitoring";
     else if (route.page !== "scout") document.title = "FyMonitoring";
   }, [route.page, signedOut]);
 
@@ -51,7 +49,6 @@ export function App() {
           {route.page === "overview" && (
             <Overview mode={mode} range={range} onRangeChange={setRange} />
           )}
-          {route.page === "scouts" && <ScoutsPage />}
           {route.page === "scout" && (
             <ScoutDetailPage
               key={route.id}

@@ -210,36 +210,6 @@ export function Segmented<T extends string>({
   );
 }
 
-export function Chip({
-  active,
-  onClick,
-  children,
-  count,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-  count?: number;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-full border px-3 text-[13px] font-medium transition-colors duration-150 ${
-        active
-          ? "border-transparent bg-surface-raised text-fg"
-          : "border-border-strong text-fg-secondary hover:bg-surface-hover hover:text-fg"
-      }`}
-    >
-      {children}
-      {count != null && (
-        <span className="font-mono text-xs text-fg-muted tabular-nums">{count}</span>
-      )}
-    </button>
-  );
-}
-
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "danger-ghost";
 
 const BUTTON_VARIANT: Record<ButtonVariant, string> = {

@@ -59,10 +59,7 @@ import {
   formatRate,
   formatRelative,
 } from "../format";
-import { Link, navigate, paths, useBackTarget, type BackTarget } from "../router";
-
-/** Ohne Herkunft (Seitenleiste, direkter Aufruf) führt der Zurück-Link zur Übersicht. */
-const BACK_DEFAULT: BackTarget = { to: paths.overview(), label: "Übersicht" };
+import { Link, navigate, paths } from "../router";
 
 interface Props {
   mode: Mode;
@@ -106,14 +103,13 @@ export function ScoutDetailPage({ mode, id, range, onRangeChange }: Props) {
 }
 
 function BackLink() {
-  const back = useBackTarget(BACK_DEFAULT);
   return (
     <Link
-      to={back.to}
+      to={paths.overview()}
       className="inline-flex w-fit items-center gap-1.5 rounded-full text-[13px] font-medium text-fg-secondary hover:text-fg"
     >
       <ArrowLeft className="size-4" aria-hidden="true" />
-      {back.label}
+      Übersicht
     </Link>
   );
 }
@@ -192,7 +188,6 @@ function DetailView({
   const status = row?.status ?? scoutStatus(scout, nowMs);
   const demo = mode.kind === "demo";
   const [dialog, setDialog] = useState<"edit" | "remove" | null>(null);
-  const back = useBackTarget(BACK_DEFAULT);
 
   const charts = useMemo(() => {
     const { t } = series;
@@ -390,7 +385,7 @@ function DetailView({
         detail={detail}
         basecampFingerprint={mode.kind === "live" ? mode.info.fingerprint : null}
         demo={demo}
-        onRemoved={() => navigate(back.to, { replace: true })}
+        onRemoved={() => navigate(paths.overview(), { replace: true })}
       />
     </>
   );
