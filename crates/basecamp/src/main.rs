@@ -10,13 +10,13 @@ mod poller;
 mod rollup;
 #[cfg(test)]
 mod rollup_bench;
+mod server;
 mod store;
 mod tls;
 mod updates;
 mod users;
 mod web;
 
-use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -318,26 +318,12 @@ fn serve(config_path: &Path) -> Result<(), String> {
 
         tokio::spawn(rollup::run(db.clone(), config.retention()));
         tokio::spawn(cleanup_loop(db, config.retention()));
-        let app = app.into_make_service_with_connect_info::<SocketAddr>();
-        match web_tls {
-            Some(web_tls) => {
-                use axum::serve::ListenerExt;
-                // tap_io: liefert die `Connected`-Implementierung für `ConnectInfo<SocketAddr>`.
-                let listener = tls::TlsListener::new(listener, web_tls.acceptor())
-                    .map_err(|e| e.to_string())?
-                    .tap_io(|_| {});
-                tokio::spawn(web_tls.watch());
-                axum::serve(listener, app)
-                    .with_graceful_shutdown(shutdown_signal())
-                    .await
-            }
-            None => {
-                axum::serve(listener, app)
-                    .with_graceful_shutdown(shutdown_signal())
-                    .await
-            }
-        }
-        .map_err(|e| e.to_string())?;
+        let acceptor = web_tls.map(|web_tls| {
+            let acceptor = web_tls.acceptor();
+            tokio::spawn(web_tls.watch());
+            acceptor
+        });
+        server::serve(listener, acceptor, app, server::LIMITS, shutdown_signal()).await;
         log::info(format_args!("beende"));
         Ok(())
     })
