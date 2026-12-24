@@ -2,7 +2,7 @@
 #
 # - Push und Pull Request: Rust (fmt, clippy, Tests) und Web-UI (Prettier, tsc, Build).
 # - Tag `b<N>` (z. B. `b57`) oder manuell mit Build-Nummer: Release-Build über das Dockerfile
-#   (wie scripts/build-release.sh), GitHub-Release mit Archiven und SHA256SUMS, Multi-Arch-Image
+#   (wie scripts/build-release.sh), GitHub-Release mit Archiven, SHA256SUMS und get-basecamp.sh, Multi-Arch-Image
 #   nach ghcr.io.
 # - Repository-Secret FY_SIGNING_KEY (optional): Inhalt der Schlüsseldatei von
 #   `fysign keygen`. Geht wie bei scripts/build-release.sh als BuildKit-Secret `fy_signing_key`
@@ -138,7 +138,7 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "FyMonitoring b$BUILD" \
             --generate-notes \
-            dist/b"$BUILD"/*.tar.gz "dist/b$BUILD/SHA256SUMS"
+            dist/b"$BUILD"/*.tar.gz "dist/b$BUILD/SHA256SUMS" packaging/get-basecamp.sh
 
       - name: Bei ghcr.io anmelden
         if: env.PUSH_IMAGE == 'true'

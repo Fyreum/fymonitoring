@@ -23,12 +23,15 @@ LINK=/usr/local/bin/fybasecamp
 
 ACTION=install
 PURGE=0
+NEW_LISTEN=""
 
 usage() {
     cat <<'EOF'
-Verwendung: install.sh [--uninstall [--purge]]
+Verwendung: install.sh [--listen <ip>:<port>] | --uninstall [--purge]
 
   (ohne Option)  Basecamp installieren oder aktualisieren und als systemd-Dienst starten
+  --listen       Adresse der Web-UI, z. B. 0.0.0.0:8080 fürs LAN (Default 127.0.0.1:8080);
+                 gilt nur bei der ersten Installation, danach zählt die Konfiguration
   --uninstall    Dienst und Programmdateien entfernen; Konfiguration und Daten bleiben
   --purge        mit --uninstall: auch Konfiguration, Daten und den Benutzer entfernen
 EOF
@@ -41,6 +44,7 @@ fail() {
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --listen)    [ $# -ge 2 ] || fail "--listen braucht einen Wert"; NEW_LISTEN="$2"; shift 2 ;;
         --uninstall) ACTION=uninstall; shift ;;
         --purge)     PURGE=1; shift ;;
         -h|--help)   usage; exit 0 ;;
@@ -51,6 +55,12 @@ done
 [ "$(id -u)" -eq 0 ] || fail "bitte mit root-Rechten ausführen (sudo)"
 command -v systemctl >/dev/null 2>&1 || fail "systemd wird benötigt"
 [ "$PURGE" -eq 0 ] || [ "$ACTION" = uninstall ] || fail "--purge nur zusammen mit --uninstall"
+case "$NEW_LISTEN" in
+    '') ;;
+    *[!0-9a-fA-F.:\[\]]*) fail "--listen erwartet <ip>:<port>, z. B. 0.0.0.0:8080" ;;
+    *:*[0-9]) ;;
+    *) fail "--listen erwartet <ip>:<port>, z. B. 0.0.0.0:8080" ;;
+esac
 
 uninstall() {
     echo "==> Dienst stoppen"
@@ -124,8 +134,15 @@ echo "==> Konfiguration"
 mkdir -p "$CONFIG_DIR"
 if [ -f "$CONFIG" ]; then
     echo "    $CONFIG bleibt unverändert"
+    if [ -n "$NEW_LISTEN" ] && ! grep -Fq "listen = \"$NEW_LISTEN\"" "$CONFIG"; then
+        echo "    Hinweis: --listen $NEW_LISTEN gilt nur bei der ersten Installation; zum Ändern"
+        echo "    'listen' in $CONFIG anpassen und 'systemctl restart $SERVICE' ausführen."
+    fi
 else
     install -m 0640 -o root -g "$SERVICE_USER" "$HERE/basecamp.toml" "$CONFIG"
+    if [ -n "$NEW_LISTEN" ]; then
+        sed -i "s/^listen = .*/listen = \"$NEW_LISTEN\"/" "$CONFIG"
+    fi
     echo "    $CONFIG angelegt"
 fi
 # Der Dienst muss die Konfiguration lesen können, ändern darf sie nur root.
@@ -163,9 +180,17 @@ SCHEME=http
 if grep -Eq '^[[:space:]]*(tls_cert[[:space:]]*=|tls_self_signed[[:space:]]*=[[:space:]]*true)' "$CONFIG"; then
     SCHEME=https
 fi
-# Lauscht es auf allen Adressen, den Rechnernamen statt 0.0.0.0 anzeigen.
+# Lauscht es auf allen Adressen, statt 0.0.0.0 die eigene IPv4-Adresse anzeigen (im Heimnetz
+# löst der Rechnername oft nicht auf), mit HTTPS den Rechnernamen wie im Zertifikat.
 case "$LISTEN" in
-    0.0.0.0:*|\[::\]:*) URL_HOST="$(hostname -f 2>/dev/null || hostname):${LISTEN##*:}" ;;
+    0.0.0.0:*|\[::\]:*)
+        HOST_NAME="$(hostname -f 2>/dev/null || hostname)"
+        if [ "$SCHEME" = http ]; then
+            ADDRESS="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' | head -n 1 || true)"
+            HOST_NAME="${ADDRESS:-$HOST_NAME}"
+        fi
+        URL_HOST="$HOST_NAME:${LISTEN##*:}"
+        ;;
     *)                  URL_HOST="$LISTEN" ;;
 esac
 FINGERPRINT="$("$INSTALL_DIR/fybasecamp" fingerprint --config "$CONFIG")"

@@ -59,7 +59,19 @@ cargo run -p fybasecamp -- user add admin       # Konto für die Web-UI anlegen
 
 Damit das Basecamp Scouts später remote aktualisieren kann, das Release mit dem Signaturschlüssel bauen: `FY_SIGNING_KEY=release.key scripts/build-release.sh 57` (Schlüssel einmalig mit `fysign keygen` anlegen und sicher aufbewahren, siehe [Scouts aktualisieren](#scouts-aktualisieren)). Ohne Schlüssel entstehen Scouts, die keine Remote-Updates annehmen.
 
-### Als systemd-Dienst
+### Mit einem Befehl
+
+Auf einem Server mit systemd (Debian, Ubuntu …), auch in einem Proxmox-LXC (unprivilegiert, mit `nesting=1`), als root:
+
+```sh
+apt-get update && apt-get install -y curl ca-certificates && curl -fsSL https://github.com/Fyreum/fymonitoring/releases/latest/download/get-basecamp.sh | sh -s -- --listen 0.0.0.0:8080
+```
+
+`packaging/get-basecamp.sh` lädt das neueste GitHub-Release für die Architektur des Servers, prüft es gegen `SHA256SUMS` und startet den Installer daraus. Derselbe Befehl aktualisiert später; Konfiguration und Daten bleiben. Voraussetzung ist ein öffentliches Repository mit mindestens einem Release (Tag `b<build>`).
+
+`--listen 0.0.0.0:8080` macht die Web-UI ohne HTTPS im ganzen Netz erreichbar – nur fürs Heimnetz gedacht. Ohne die Option lauscht das Basecamp nur lokal (siehe [Zugriff von außen](#zugriff-von-außen)). `--version b57` als erste Option installiert ein bestimmtes Release, `--uninstall [--purge]` entfernt das Basecamp.
+
+### Aus dem Archiv
 
 ```sh
 scp dist/b57/fymonitoring-b57-linux-x86_64.tar.gz server:
